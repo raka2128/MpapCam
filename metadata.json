@@ -1,0 +1,6 @@
+{
+  "name": "MpapCam",
+  "description": "Aplikasi kamera GPS lapangan mobile dengan desain dark premium, lensa wide 0,5x, verifikasi EXIF GPS asli, dan pengukuran bidang luas lahan poligon real-time. Iman (mpap) V.1.0 – Sumedang 2026.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

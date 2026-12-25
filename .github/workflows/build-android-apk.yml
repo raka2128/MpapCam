@@ -1,0 +1,116 @@
+name: Build MpapCam Debug APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    name: Build Capacitor Android Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web app (dist/)
+        run: npm run build
+
+      - name: Add Android platform (Capacitor)
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+
+      - name: Inject Camera & GPS permissions into AndroidManifest.xml
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          python3 - <<'EOF'
+          import pathlib
+          p = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          xml = p.read_text(encoding="utf-8")
+          perms = [
+              '<uses-permission android:name="android.permission.INTERNET" />',
+              '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
+              '<uses-permission android:name="android.permission.CAMERA" />',
+              '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
+              '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
+              '<uses-feature android:name="android.hardware.camera" android:required="false" />',
+              '<uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />',
+              '<uses-feature android:name="android.hardware.location.gps" android:required="false" />',
+          ]
+          missing = [line for line in perms if line not in xml]
+          if missing:
+              block = "\n    ".join(missing) + "\n"
+              xml = xml.replace("</manifest>", f"    {block}</manifest>")
+              p.write_text(xml, encoding="utf-8")
+          print("Permissions injected:", len(missing))
+          EOF
+
+      - name: Copy MpapCam launcher icons
+        run: |
+          python3 - <<'EOF'
+          import pathlib, subprocess, sys
+          src = pathlib.Path("public/pwa-512x512.png")
+          if not src.exists():
+              print("No icon found, skipping")
+              sys.exit(0)
+          try:
+              from PIL import Image
+          except ImportError:
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "Pillow"])
+              from PIL import Image
+          img = Image.open(src).convert("RGBA")
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          res_root = pathlib.Path("android/app/src/main/res")
+          for folder, sz in sizes.items():
+              target_dir = res_root / folder
+              if target_dir.exists():
+                  resized = img.resize((sz, sz), Image.LANCZOS)
+                  resized.save(target_dir / "ic_launcher.png")
+                  resized.save(target_dir / "ic_launcher_round.png")
+          print("Launcher icons updated")
+          EOF
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Set gradlew executable
+        run: chmod +x android/gradlew
+
+      - name: Build Debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Upload MpapCam Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MpapCam-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

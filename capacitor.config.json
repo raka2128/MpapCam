@@ -1,0 +1,16 @@
+{
+  "appId": "id.sumedang.mpapcam",
+  "appName": "MpapCam",
+  "webDir": "dist",
+  "backgroundColor": "#090B0E",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "backgroundColor": "#090B0E",
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": true
+  }
+}

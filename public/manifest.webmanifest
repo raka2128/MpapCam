@@ -1,0 +1,35 @@
+{
+  "id": "/",
+  "name": "MpapCam",
+  "short_name": "MpapCam",
+  "description": "Kamera GPS lapangan profesional dengan verifikasi EXIF GPS asli dan pengukuran luas lahan poligon real-time.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "portrait",
+  "theme_color": "#090B0E",
+  "background_color": "#090B0E",
+  "lang": "id-ID",
+  "categories": ["photo", "utilities", "navigation"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
