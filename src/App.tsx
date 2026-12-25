@@ -510,12 +510,36 @@ export default function App() {
             {/* Rule of Thirds Grid */}
             {settings.showGrid && camera.isReady && (
               <div className="pointer-events-none absolute inset-0 z-[5]">
-                <div className="absolute left-1/3 top-0 bottom-0 w-px bg-white/25" />
-                <div className="absolute left-2/3 top-0 bottom-0 w-px bg-white/25" />
-                <div className="absolute top-1/3 left-0 right-0 h-px bg-white/25" />
-                <div className="absolute top-2/3 left-0 right-0 h-px bg-white/25" />
+                <div className="absolute left-1/3 top-0 bottom-0 w-px bg-white/20" />
+                <div className="absolute left-2/3 top-0 bottom-0 w-px bg-white/20" />
+                <div className="absolute top-1/3 left-0 right-0 h-px bg-white/20" />
+                <div className="absolute top-2/3 left-0 right-0 h-px bg-white/20" />
               </div>
             )}
+
+            {/* Shot Frame Corner Brackets (Viewfinder only, not printed to JPG) */}
+            {camera.isReady && (
+              <div className="pointer-events-none absolute inset-2.5 z-[6]">
+                <span className="absolute left-0 top-0 h-5 w-5 border-l-2 border-t-2 border-emerald-300/60 rounded-tl-md" />
+                <span className="absolute right-0 top-0 h-5 w-5 border-r-2 border-t-2 border-emerald-300/60 rounded-tr-md" />
+                <span className="absolute bottom-0 left-0 h-5 w-5 border-b-2 border-l-2 border-emerald-300/60 rounded-bl-md" />
+                <span className="absolute bottom-0 right-0 h-5 w-5 border-b-2 border-r-2 border-emerald-300/60 rounded-br-md" />
+              </div>
+            )}
+
+            {/* Vertical Left-Edge Watermark 'MpapCam' (small, bold, transparent) */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute left-1.5 top-1/2 z-[12] -translate-y-1/2 flex items-center justify-center select-none"
+            >
+              <span
+                className={`block origin-center -rotate-90 whitespace-nowrap font-bold tracking-[0.2em] text-[#F4F7F6]/45 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] ${
+                  isLandscape ? 'text-[10px]' : 'text-[10.5px]'
+                }`}
+              >
+                MpapCam
+              </span>
+            </div>
 
             {/* WYSIWYG Live Geotagging Overlay */}
             <GeotagOverlay
@@ -525,6 +549,7 @@ export default function App() {
               compassDeg={compassDeg}
               now={now}
               activePlot={activePlot}
+              orientation={orientation}
             />
 
             {/* Camera Error / Permission Guidance Overlay */}
@@ -595,7 +620,7 @@ export default function App() {
       <footer
         className={`z-20 border-white/10 bg-[#090B0E]/95 backdrop-blur-md ${
           isLandscape
-            ? 'pr-safe flex w-[112px] shrink-0 flex-col items-center justify-between border-l py-3 px-2'
+            ? 'pr-safe no-scrollbar flex w-[112px] shrink-0 flex-col items-center justify-between gap-2 overflow-y-auto border-l py-2.5 px-2'
             : 'pb-safe flex flex-col gap-2 border-t px-3 pt-2'
         }`}
       >

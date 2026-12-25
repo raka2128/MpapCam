@@ -1,5 +1,5 @@
 import React from 'react';
-import type { AppSettings, GpsReading, SavedLandPlot } from '../types';
+import type { AppOrientation, AppSettings, GpsReading, SavedLandPlot } from '../types';
 import {
   formatCoordinates,
   formatIndonesianDateTime,
@@ -16,6 +16,7 @@ interface GeotagOverlayProps {
   compassDeg: number | null;
   now: Date;
   activePlot: SavedLandPlot | null;
+  orientation?: AppOrientation;
 }
 
 export const GeotagOverlay: React.FC<GeotagOverlayProps> = ({
@@ -25,7 +26,9 @@ export const GeotagOverlay: React.FC<GeotagOverlayProps> = ({
   compassDeg,
   now,
   activePlot,
+  orientation = 'portrait',
 }) => {
+  const isLandscape = orientation === 'landscape';
   const coordsStr = formatCoordinates(gps.latitude, gps.longitude, settings.coordFormat);
   const dt = formatIndonesianDateTime(now, settings.timezone);
   const altStr = gps.altitude !== null ? `${gps.altitude.toFixed(1)} mdpl` : '-- mdpl';
@@ -41,12 +44,13 @@ export const GeotagOverlay: React.FC<GeotagOverlayProps> = ({
   const plotToShow =
     settings.show.polygon && activePlot && activePlot.points.length >= 2 ? activePlot : null;
 
-  const sizeClasses =
-    settings.textSize === 'kecil'
-      ? { title: 'text-[11px]', meta: 'text-[9px]', map: 64 }
-      : settings.textSize === 'besar'
-      ? { title: 'text-[14px]', meta: 'text-[11px]', map: 82 }
-      : { title: 'text-[12.5px]', meta: 'text-[10px]', map: 74 };
+  const sizeClasses = isLandscape
+    ? { title: 'text-[11px]', meta: 'text-[9px]', map: 54 }
+    : settings.textSize === 'kecil'
+    ? { title: 'text-[11px]', meta: 'text-[9px]', map: 64 }
+    : settings.textSize === 'besar'
+    ? { title: 'text-[14px]', meta: 'text-[11px]', map: 82 }
+    : { title: 'text-[12.5px]', meta: 'text-[10px]', map: 74 };
 
   const noteParts = [
     settings.institutionName.trim(),
@@ -62,7 +66,11 @@ export const GeotagOverlay: React.FC<GeotagOverlayProps> = ({
   const posClass = settings.position === 'top' ? 'top-2.5' : 'bottom-2.5';
 
   return (
-    <div className={`pointer-events-none absolute inset-x-2.5 z-10 ${posClass}`}>
+    <div
+      className={`pointer-events-none absolute z-10 ${posClass} ${
+        isLandscape ? 'left-7 right-3 max-w-[78%]' : 'inset-x-6'
+      }`}
+    >
       {/* Logo di sudut berlawanan bila diunggah */}
       {settings.show.logo && settings.logoDataUrl && (
         <div
