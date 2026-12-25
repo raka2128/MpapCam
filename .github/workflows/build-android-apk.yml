@@ -19,16 +19,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Setup Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses & install platform 37
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platform-tools" "platforms;android-37" || true
 
       - name: Install dependencies
         run: npm install --legacy-peer-deps
@@ -38,6 +46,7 @@ jobs:
 
       - name: Add Android platform (Capacitor)
         run: |
+          npx cap --version
           if [ ! -d "android" ]; then
             npx cap add android
           fi
