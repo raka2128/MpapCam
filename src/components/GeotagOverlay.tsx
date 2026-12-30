@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import type { AppOrientation, AppSettings, GpsReading, SavedLandPlot } from '../types';
 import {
   formatCoordinates,
@@ -14,20 +14,26 @@ interface GeotagOverlayProps {
   gps: GpsReading;
   addressText: string;
   compassDeg: number | null;
-  now: Date;
   activePlot: SavedLandPlot | null;
   orientation?: AppOrientation;
 }
 
-export const GeotagOverlay: React.FC<GeotagOverlayProps> = ({
+const GeotagOverlayInner: React.FC<GeotagOverlayProps> = ({
   settings,
   gps,
   addressText,
   compassDeg,
-  now,
   activePlot,
   orientation = 'portrait',
 }) => {
+  // Keep 1-second clock tick localized here so the camera <video> tree never re-renders
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const isLandscape = orientation === 'landscape';
   const coordsStr = formatCoordinates(gps.latitude, gps.longitude, settings.coordFormat);
   const dt = formatIndonesianDateTime(now, settings.timezone);
@@ -59,7 +65,7 @@ export const GeotagOverlay: React.FC<GeotagOverlayProps> = ({
   ].filter(Boolean);
 
   const bgStyle = {
-    backgroundColor: `rgba(9, 11, 14, ${settings.cardOpacity})`,
+    backgroundColor: `rgba(9, 11, 14, ${Math.max(0.45, settings.cardOpacity)})`,
   };
   const textStyle = { color: settings.textColor || '#F4F7F6' };
 
@@ -73,11 +79,7 @@ export const GeotagOverlay: React.FC<GeotagOverlayProps> = ({
     >
       {/* Logo di sudut berlawanan bila diunggah */}
       {settings.show.logo && settings.logoDataUrl && (
-        <div
-          className={`mb-1.5 flex ${
-            settings.position === 'top' ? 'justify-end' : 'justify-end'
-          }`}
-        >
+        <div className="mb-1.5 flex justify-end">
           <img
             src={settings.logoDataUrl}
             alt="Logo Instansi"
@@ -89,7 +91,7 @@ export const GeotagOverlay: React.FC<GeotagOverlayProps> = ({
       {settings.template === 'minimalis' ? (
         <div
           style={bgStyle}
-          className="rounded-xl border border-white/15 px-3 py-2 backdrop-blur-md shadow-lg"
+          className="rounded-xl border border-white/15 px-3 py-2 shadow-lg"
         >
           <div className="flex gap-2.5">
             <div className="w-[3px] shrink-0 rounded-full bg-emerald-400" />
@@ -140,7 +142,7 @@ export const GeotagOverlay: React.FC<GeotagOverlayProps> = ({
       ) : (
         <div
           style={bgStyle}
-          className={`overflow-hidden rounded-2xl border border-white/15 backdrop-blur-md shadow-xl ${
+          className={`overflow-hidden rounded-2xl border border-white/15 shadow-xl ${
             settings.template === 'pro' ? 'pt-0.5' : ''
           }`}
         >
@@ -154,7 +156,6 @@ export const GeotagOverlay: React.FC<GeotagOverlayProps> = ({
                 lng={gps.longitude}
                 provider={settings.mapProvider}
                 zoom={settings.mapZoom}
-                heading={compassDeg}
                 polygon={plotToShow}
                 sizePx={settings.template === 'compact' ? 60 : sizeClasses.map}
               />
@@ -221,3 +222,5 @@ export const GeotagOverlay: React.FC<GeotagOverlayProps> = ({
     </div>
   );
 };
+
+export const GeotagOverlay = React.memo(GeotagOverlayInner);

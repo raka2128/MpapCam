@@ -28,13 +28,21 @@ interface UseCameraOptions {
 
 function getIdealSize(preset: ResolutionPreset, orientation: AppOrientation) {
   const landscape = orientation === 'landscape';
+  const fps = { ideal: 30, min: 24 };
   if (preset === '720p') {
-    return landscape ? { width: { ideal: 1280 }, height: { ideal: 720 } } : { width: { ideal: 720 }, height: { ideal: 1280 } };
+    return landscape
+      ? { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: fps }
+      : { width: { ideal: 720 }, height: { ideal: 1280 }, frameRate: fps };
   }
   if (preset === '1080p') {
-    return landscape ? { width: { ideal: 1920 }, height: { ideal: 1080 } } : { width: { ideal: 1080 }, height: { ideal: 1920 } };
+    return landscape
+      ? { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: fps }
+      : { width: { ideal: 1080 }, height: { ideal: 1920 }, frameRate: fps };
   }
-  return landscape ? { width: { ideal: 4096 }, height: { ideal: 3072 } } : { width: { ideal: 3072 }, height: { ideal: 4096 } };
+  // Keep preview smooth (~30fps) while maintaining high sharpness for JPG output
+  return landscape
+    ? { width: { ideal: 1920 }, height: { ideal: 1440 }, frameRate: fps }
+    : { width: { ideal: 1440 }, height: { ideal: 1920 }, frameRate: fps };
 }
 
 export function useCamera({ resolution, orientation, onNotice }: UseCameraOptions) {

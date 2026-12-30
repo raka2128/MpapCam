@@ -61,12 +61,18 @@ export const PhotoPreviewModal: React.FC<PhotoPreviewModalProps> = ({
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
-        <div className="flex items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black">
-          <img
-            src={photo.objectUrl}
-            alt={photo.fileName}
-            className="max-h-[55dvh] w-auto object-contain"
-          />
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black">
+            <img
+              src={photo.objectUrl}
+              alt={photo.fileName}
+              className="max-h-[55dvh] w-auto object-contain"
+            />
+          </div>
+          <p className="text-center text-[10.5px] text-zinc-400">
+            Tekan <span className="text-emerald-300 font-semibold">Simpan</span> untuk unduh ke HP,
+            atau tekan & tahan gambar jika unduhan dibatasi browser.
+          </p>
         </div>
 
         {/* EXIF Verification Card */}

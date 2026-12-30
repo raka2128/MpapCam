@@ -11,13 +11,14 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Share2,
   Trash2,
   Undo2,
   X,
 } from 'lucide-react';
 import type { GpsReading, LandPoint, MapProvider, SavedLandPlot } from '../types';
-import { triggerBrowserDownload } from '../utils/fileSave';
-import { getGpsQualityMeta } from '../utils/geo';
+import { shareBlobFile, triggerBrowserDownload } from '../utils/fileSave';
+import { formatFileSize, getGpsQualityMeta } from '../utils/geo';
 import {
   computeBestFitZoom,
   drawLocationPin,
@@ -80,6 +81,14 @@ export const LandMeasureModal: React.FC<LandMeasureModalProps> = ({
   const [isExportingCrop, setIsExportingCrop] = useState(false);
   const [viewingPlotId, setViewingPlotId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [croppedPreview, setCroppedPreview] = useState<{
+    blob: Blob;
+    dataUrl: string;
+    fileName: string;
+    width: number;
+    height: number;
+    plotName: string;
+  } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<{ active: boolean; x: number; y: number; lat: number; lng: number } | null>(
@@ -406,10 +415,13 @@ export const LandMeasureModal: React.FC<LandMeasureModalProps> = ({
         setCropPreviewMode(true);
       }
       const result = await renderCroppedPlotImage(plot, mapProvider);
-      triggerBrowserDownload(result.blob, result.fileName);
+      setCroppedPreview({
+        ...result,
+        plotName: plot.name,
+      });
       onToast(
         'success',
-        shouldAutoSave ? 'Poligon tersimpan & PNG diunduh' : 'Peta poligon berhasil dipotong',
+        shouldAutoSave ? 'Poligon tersimpan & PNG siap' : 'Gambar PNG bidang siap ditampilkan',
         result.fileName
       );
     } catch (err) {
@@ -887,6 +899,87 @@ export const LandMeasureModal: React.FC<LandMeasureModalProps> = ({
               );
             })
           )}
+        </div>
+      )}
+
+      {/* In-app Cropped Polygon PNG Preview Modal */}
+      {croppedPreview && (
+        <div className="fixed inset-0 z-[70] flex flex-col bg-[#090B0E] text-[#F4F7F6]">
+          <div className="pt-safe flex items-center justify-between gap-2 border-b border-white/10 bg-[#11151B] px-3 pb-2.5">
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-white truncate">
+                Hasil Potong PNG · {croppedPreview.plotName}
+              </h3>
+              <p className="text-[10.5px] font-mono-tabular text-zinc-400 truncate">
+                {croppedPreview.width} × {croppedPreview.height} px ·{' '}
+                {formatFileSize(croppedPreview.blob.size)} · PNG
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCroppedPreview(null)}
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-zinc-200"
+              aria-label="Tutup hasil potong PNG"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 flex flex-col items-center justify-center gap-2.5">
+            <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-emerald-400/35 bg-[#090B0E] shadow-2xl">
+              <img
+                src={croppedPreview.dataUrl}
+                alt={croppedPreview.fileName}
+                className="block w-full h-auto object-contain"
+              />
+            </div>
+            <p className="text-center text-[11px] text-zinc-400 max-w-md">
+              Poligon sudah tersimpan ke peta. Tekan <span className="text-emerald-300 font-semibold">Simpan PNG</span> untuk unduh ke HP, atau tekan & tahan gambar untuk simpan langsung ke galeri.
+            </p>
+          </div>
+
+          <div className="pb-safe border-t border-white/10 bg-[#11151B] px-3 pt-2.5 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const ok = triggerBrowserDownload(croppedPreview.blob, croppedPreview.fileName);
+                if (ok) {
+                  onToast('success', 'PNG diunduh ke HP', croppedPreview.fileName);
+                } else {
+                  onToast(
+                    'warning',
+                    'Unduhan dibatasi browser',
+                    'Tekan tombol Bagikan atau tekan & tahan gambar untuk menyimpan.'
+                  );
+                }
+              }}
+              className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl bg-emerald-400 text-xs font-bold text-[#052E1E]"
+            >
+              <Download className="h-4 w-4" />
+              <span>Simpan PNG</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await shareBlobFile(
+                  croppedPreview.blob,
+                  croppedPreview.fileName,
+                  `Bidang Ukur ${croppedPreview.plotName}`,
+                  'Hasil potongan bidang ukur MpapCam'
+                );
+                if (res === 'shared') {
+                  onToast('success', 'PNG dibagikan', croppedPreview.fileName);
+                } else if (res === 'unsupported') {
+                  triggerBrowserDownload(croppedPreview.blob, croppedPreview.fileName);
+                  onToast('info', 'Mengunduh PNG', 'Share Sheet tidak tersedia di browser ini.');
+                }
+              }}
+              className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-emerald-300/40 bg-white/10 text-xs font-semibold text-white"
+            >
+              <Share2 className="h-4 w-4 text-emerald-300" />
+              <span>Bagikan / Galeri</span>
+            </button>
+          </div>
         </div>
       )}
     </div>

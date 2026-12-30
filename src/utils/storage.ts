@@ -34,7 +34,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   aspectRatio: '4:3',
   resolution: 'max',
   jpgQuality: 0.95,
-  saveMode: 'preview',
+  saveMode: 'auto',
   showGrid: true,
   shutterSound: true,
   screenFlash: true,

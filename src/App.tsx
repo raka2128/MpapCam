@@ -37,10 +37,12 @@ import type {
 import { captureAndCompositePhoto } from './utils/capture';
 import {
   type DirectoryHandleLike,
+  loadPersistedDirectoryHandle,
+  persistDirectoryHandle,
   pickSaveDirectory,
+  saveBlobSmart,
   shareBlobFile,
   triggerBrowserDownload,
-  writeBlobToDirectory,
 } from './utils/fileSave';
 import { getGpsQualityMeta } from './utils/geo';
 import { playShutterSound, triggerHaptic } from './utils/sound';
@@ -61,7 +63,6 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [savedPlots, setSavedPlots] = useState<SavedLandPlot[]>(() => loadSavedPlots());
   const [gallery, setGallery] = useState<GalleryPhoto[]>([]);
-  const [now, setNow] = useState(() => new Date());
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -114,10 +115,11 @@ export default function App() {
     onNotice: (title, message) => pushToast('info', title, message),
   });
 
-  // Live clock update every second
+  // Restore persisted save folder handle (desktop Chrome/Edge)
   useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(id);
+    loadPersistedDirectoryHandle().then((handle) => {
+      if (handle) setDirHandle(handle);
+    });
   }, []);
 
   // Persist settings
@@ -207,39 +209,60 @@ export default function App() {
         setDirHandle(handle);
         pushToast('success', 'Folder penyimpanan dipilih', handle.name);
       }
-    } catch {
-      pushToast('error', 'Gagal memilih folder', 'Coba ulangi atau gunakan mode unduhan otomatis.');
+    } catch (err) {
+      pushToast(
+        'warning',
+        'Pilih folder tidak tersedia',
+        err instanceof Error
+          ? err.message
+          : 'Gunakan mode Simpan Otomatis agar foto langsung masuk ke folder Download HP.'
+      );
     }
   };
 
+  const handleClearFolder = useCallback(() => {
+    setDirHandle(null);
+    persistDirectoryHandle(null).catch(() => {});
+    pushToast('info', 'Folder penyimpanan dilepas', 'Kembali menggunakan unduhan standar HP.');
+  }, [pushToast]);
+
   const handleDownloadPhoto = useCallback(
     async (photo: GalleryPhoto) => {
-      if (dirHandle) {
-        try {
-          const ok = await writeBlobToDirectory(dirHandle, photo.fileName, photo.blob);
-          if (ok) {
-            setGallery((prev) =>
-              prev.map((p) =>
-                p.id === photo.id
-                  ? { ...p, saveStatus: 'saved', savedLocationLabel: dirHandle.name }
-                  : p
-              )
-            );
-            pushToast('success', 'Tersimpan ke folder', `${dirHandle.name}/${photo.fileName}`);
-            return;
-          }
-        } catch {
-          // Fallback to browser download
-        }
+      const result = await saveBlobSmart(photo.blob, photo.fileName, dirHandle);
+      if (result.method === 'native' || result.method === 'folder') {
+        setGallery((prev) =>
+          prev.map((p) =>
+            p.id === photo.id
+              ? { ...p, saveStatus: 'saved', savedLocationLabel: result.locationLabel }
+              : p
+          )
+        );
+        pushToast(
+          'success',
+          'Foto tersimpan ke memori HP',
+          `${result.locationLabel}/${photo.fileName}`
+        );
+        return;
       }
-      triggerBrowserDownload(photo.blob, photo.fileName);
-      setGallery((prev) =>
-        prev.map((p) => (p.id === photo.id ? { ...p, saveStatus: 'downloaded' } : p))
-      );
+      if (result.method === 'download') {
+        setGallery((prev) =>
+          prev.map((p) =>
+            p.id === photo.id
+              ? { ...p, saveStatus: 'downloaded', savedLocationLabel: result.locationLabel }
+              : p
+          )
+        );
+        pushToast(
+          'success',
+          'Foto diunduh ke HP',
+          `${photo.fileName} (${photo.exif.verified ? 'EXIF GPS Valid' : 'tanpa GPS'})`
+        );
+        return;
+      }
       pushToast(
-        'success',
-        'Foto diunduh',
-        `${photo.fileName} (${photo.exif.verified ? 'EXIF GPS terverifikasi' : 'tanpa GPS'})`
+        'warning',
+        'Simpan otomatis dibatasi browser',
+        'Buka pratinjau lalu tekan Bagikan atau tekan & tahan gambar untuk menyimpan.'
       );
     },
     [dirHandle, pushToast]
@@ -366,7 +389,7 @@ export default function App() {
   const previewTransform = useMemo(() => {
     const mirror = camera.facingMode === 'user' ? 'scaleX(-1)' : 'scaleX(1)';
     const zoomScale = camera.digitalZoomFactor > 1 ? `scale(${camera.digitalZoomFactor})` : '';
-    return `${mirror} ${zoomScale}`.trim();
+    return `${mirror} ${zoomScale} translateZ(0)`.trim();
   }, [camera.digitalZoomFactor, camera.facingMode]);
 
   const latestPhoto = gallery[0] ?? null;
@@ -396,7 +419,7 @@ export default function App() {
       {/* Main Column (Top Bar + Viewfinder) */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {/* Compact Top Bar */}
-        <header className="pt-safe z-20 flex items-center justify-between gap-2 border-b border-white/10 bg-[#090B0E]/88 px-2.5 pb-2 backdrop-blur-md">
+        <header className="pt-safe z-20 flex items-center justify-between gap-2 border-b border-white/10 bg-[#090B0E]/96 px-2.5 pb-2">
           <div className="flex min-w-0 items-center gap-2">
             <span className="text-sm font-bold tracking-tight text-white whitespace-nowrap shrink-0">
               MpapCam
@@ -498,14 +521,14 @@ export default function App() {
                 : 'max-h-full max-w-full w-full sm:rounded-2xl sm:border sm:border-white/10'
             }`}
           >
-            {/* Real-time Video Stream */}
+            {/* Real-time Video Stream (GPU-accelerated for smooth motion) */}
             <video
               ref={camera.videoRef}
               playsInline
               muted
               autoPlay
-              style={{ transform: previewTransform }}
-              className="h-full w-full object-cover transition-transform duration-150"
+              style={{ transform: previewTransform, willChange: 'transform' }}
+              className="h-full w-full object-cover"
             />
 
             {/* Rule of Thirds Grid */}
@@ -548,7 +571,6 @@ export default function App() {
               gps={gps}
               addressText={geocode.address}
               compassDeg={compassDeg}
-              now={now}
               activePlot={activePlot}
               orientation={orientation}
             />
@@ -619,7 +641,7 @@ export default function App() {
 
       {/* Camera Control Deck (Bottom in Portrait, Right Rail in Landscape) */}
       <footer
-        className={`z-20 border-white/10 bg-[#090B0E]/95 backdrop-blur-md ${
+        className={`z-20 border-white/10 bg-[#090B0E] ${
           isLandscape
             ? 'pr-safe no-scrollbar flex w-[112px] shrink-0 flex-col items-center justify-between gap-2 overflow-y-auto border-l py-2.5 px-2'
             : 'pb-safe flex flex-col gap-2 border-t px-3 pt-2'
@@ -793,7 +815,7 @@ export default function App() {
         onResetDefaults={handleResetDefaults}
         folderName={dirHandle?.name ?? null}
         onPickFolder={handlePickFolder}
-        onClearFolder={() => setDirHandle(null)}
+        onClearFolder={handleClearFolder}
         isInstallable={isInstallable}
         isInstalled={isInstalled}
         isIOS={isIOS}

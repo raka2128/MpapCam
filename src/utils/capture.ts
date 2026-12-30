@@ -196,8 +196,11 @@ export async function captureAndCompositePhoto(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Kanvas pemrosesan foto tidak tersedia.');
 
-  // Draw raw unmirrored camera frame (front camera preview is mirrored in CSS only)
+  // Draw raw unmirrored camera frame immediately so shutter feels instant
   ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, outW, outH);
+
+  // Yield one frame so shutter flash/haptic renders smoothly before encoding
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
   // Prepare dynamic overlay data
   const coordsStr = formatCoordinates(gps.latitude, gps.longitude, settings.coordFormat);
@@ -214,7 +217,7 @@ export async function captureAndCompositePhoto(
     ? activePlot
     : null;
 
-  // Render crisp offscreen mini-map if enabled
+  // Render crisp offscreen mini-map if enabled (fast timeout so capture never stalls)
   let miniMapCanvas: HTMLCanvasElement | null = null;
   const sizeBase = Math.min(outW, outH);
   const unit = sizeBase / 720;
@@ -234,6 +237,7 @@ export async function captureAndCompositePhoto(
       zoom: settings.mapZoom,
       heading: compassDeg,
       polygon: plotToShow,
+      timeoutMs: 1200,
     });
   }
 

@@ -5,6 +5,24 @@ import { formatAreaBata, formatAreaHa, formatAreaM2, formatPerimeter } from './p
 const TILE_SIZE = 256;
 const loadedImageCache = new Map<string, Promise<HTMLImageElement | null>>();
 
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
 export function latLngToWorldPixel(lat: number, lng: number, zoom: number): { x: number; y: number } {
   const sinLat = Math.sin((lat * Math.PI) / 180);
   const scale = TILE_SIZE * 2 ** zoom;
@@ -55,7 +73,8 @@ export function fetchTileImage(
   provider: MapProvider,
   z: number,
   x: number,
-  y: number
+  y: number,
+  timeoutMs = 3800
 ): Promise<HTMLImageElement | null> {
   const maxTile = 2 ** z;
   if (y < 0 || y >= maxTile) return Promise.resolve(null);
@@ -69,12 +88,12 @@ export function fetchTileImage(
 
   const promise = (async () => {
     if (isNativeCapacitorApp()) {
-      const directImg = await loadTileFromUrl(directUrl);
+      const directImg = await loadTileFromUrl(directUrl, timeoutMs);
       if (directImg) return directImg;
     } else {
-      const proxyImg = await loadTileFromUrl(proxyUrl);
+      const proxyImg = await loadTileFromUrl(proxyUrl, timeoutMs);
       if (proxyImg) return proxyImg;
-      const fallbackImg = await loadTileFromUrl(directUrl);
+      const fallbackImg = await loadTileFromUrl(directUrl, timeoutMs);
       if (fallbackImg) return fallbackImg;
     }
     loadedImageCache.delete(key);
@@ -260,9 +279,10 @@ export async function renderMiniMapCanvas(
     zoom: number;
     heading?: number | null;
     polygon?: SavedLandPlot | null;
+    timeoutMs?: number;
   }
 ): Promise<boolean> {
-  const { lat, lng, provider, zoom, polygon } = params;
+  const { lat, lng, provider, zoom, polygon, timeoutMs = 3500 } = params;
   const ctx = canvas.getContext('2d');
   if (!ctx) return false;
   const w = canvas.width;
@@ -298,7 +318,7 @@ export async function renderMiniMapCanvas(
   for (let tx = startTileX; tx <= endTileX; tx++) {
     for (let ty = startTileY; ty <= endTileY; ty++) {
       tasks.push(
-        fetchTileImage(provider, effectiveZoom, tx, ty).then((img) => {
+        fetchTileImage(provider, effectiveZoom, tx, ty, timeoutMs).then((img) => {
           if (img) {
             const dx = tx * TILE_SIZE - topLeftX;
             const dy = ty * TILE_SIZE - topLeftY;
@@ -310,7 +330,10 @@ export async function renderMiniMapCanvas(
     }
   }
 
-  await Promise.all(tasks);
+  await Promise.race([
+    Promise.all(tasks),
+    new Promise<void>((resolve) => window.setTimeout(resolve, timeoutMs + 200)),
+  ]);
 
   // Subtle dark vignette for crisp pin/polygon visibility
   const grad = ctx.createRadialGradient(w / 2, h / 2, w * 0.25, w / 2, h / 2, w * 0.72);
@@ -381,8 +404,9 @@ export function computeBestFitZoom(
  */
 export async function renderCroppedPlotImage(
   plot: SavedLandPlot,
-  provider: MapProvider
-): Promise<{ blob: Blob; dataUrl: string; fileName: string }> {
+  provider: MapProvider,
+  includeTiles = true
+): Promise<{ blob: Blob; dataUrl: string; fileName: string; width: number; height: number }> {
   const bounds = plot.metrics.bounds;
   const centroid = plot.metrics.centroid;
   if (!bounds || !centroid || plot.points.length < 3) {
@@ -422,31 +446,47 @@ export async function renderCroppedPlotImage(
   mapBuffer.width = width;
   mapBuffer.height = mapH;
   const mctx = mapBuffer.getContext('2d');
+  let loadedTileCount = 0;
+
   if (mctx) {
+    // Rich emerald-slate fallback map inside clipped polygon when offline or tiles blocked
     drawProceduralFallbackMap(mctx, width, mapH, centroid.lat, centroid.lng, provider);
-    const startX = Math.floor(topLeftX / TILE_SIZE);
-    const endX = Math.floor((topLeftX + width) / TILE_SIZE);
-    const startY = Math.floor(topLeftY / TILE_SIZE);
-    const endY = Math.floor((topLeftY + mapH) / TILE_SIZE);
-    const jobs: Promise<void>[] = [];
-    for (let tx = startX; tx <= endX; tx++) {
-      for (let ty = startY; ty <= endY; ty++) {
-        jobs.push(
-          fetchTileImage(provider, zoom, tx, ty).then((img) => {
-            if (img) {
-              mctx.drawImage(
-                img,
-                tx * TILE_SIZE - topLeftX,
-                ty * TILE_SIZE - topLeftY,
-                TILE_SIZE,
-                TILE_SIZE
-              );
-            }
-          })
-        );
+    mctx.fillStyle = provider === 'esri' ? 'rgba(16, 48, 38, 0.55)' : 'rgba(24, 38, 52, 0.55)';
+    mctx.fillRect(0, 0, width, mapH);
+
+    if (includeTiles) {
+      const startX = Math.floor(topLeftX / TILE_SIZE);
+      const endX = Math.floor((topLeftX + width) / TILE_SIZE);
+      const startY = Math.floor(topLeftY / TILE_SIZE);
+      const endY = Math.floor((topLeftY + mapH) / TILE_SIZE);
+      const jobs: Promise<void>[] = [];
+      for (let tx = startX; tx <= endX; tx++) {
+        for (let ty = startY; ty <= endY; ty++) {
+          jobs.push(
+            fetchTileImage(provider, zoom, tx, ty, 3200).then((img) => {
+              if (img) {
+                try {
+                  mctx.drawImage(
+                    img,
+                    tx * TILE_SIZE - topLeftX,
+                    ty * TILE_SIZE - topLeftY,
+                    TILE_SIZE,
+                    TILE_SIZE
+                  );
+                  loadedTileCount += 1;
+                } catch {
+                  // Ignore single bad tile
+                }
+              }
+            })
+          );
+        }
       }
+      await Promise.race([
+        Promise.all(jobs),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 4200)),
+      ]);
     }
-    await Promise.all(jobs);
   }
 
   // Subtle architectural grid on dark outer background
@@ -487,7 +527,7 @@ export async function renderCroppedPlotImage(
   ctx.closePath();
   ctx.shadowColor = 'rgba(52, 211, 153, 0.45)';
   ctx.shadowBlur = 24;
-  ctx.fillStyle = '#0B1412';
+  ctx.fillStyle = '#0D1F19';
   ctx.fill();
   ctx.restore();
 
@@ -501,7 +541,7 @@ export async function renderCroppedPlotImage(
   ctx.closePath();
   ctx.clip();
   ctx.drawImage(mapBuffer, 0, 0);
-  ctx.fillStyle = 'rgba(52, 211, 153, 0.08)';
+  ctx.fillStyle = loadedTileCount > 0 ? 'rgba(52, 211, 153, 0.08)' : 'rgba(52, 211, 153, 0.22)';
   ctx.fillRect(0, 0, width, mapH);
   ctx.restore();
 
@@ -563,11 +603,10 @@ export async function renderCroppedPlotImage(
     const tw = ctx.measureText(label).width;
     const pw = tw + 14;
     const ph = 24;
-    ctx.fillStyle = 'rgba(9, 11, 14, 0.90)';
-    ctx.strokeStyle = 'rgba(110, 231, 183, 0.65)';
+    ctx.fillStyle = 'rgba(9, 11, 14, 0.92)';
+    ctx.strokeStyle = 'rgba(110, 231, 183, 0.7)';
     ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(-pw / 2, -ph / 2, pw, ph, 6);
+    drawRoundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, 6);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#6EE7B7';
@@ -582,11 +621,10 @@ export async function renderCroppedPlotImage(
   ctx.font = '700 18px "Plus Jakarta Sans", sans-serif';
   const areaPill = `${formatAreaM2(plot.metrics.areaM2)} · ${formatAreaBata(plot.metrics.areaBata)}`;
   const atw = ctx.measureText(areaPill).width;
-  ctx.fillStyle = 'rgba(9, 11, 14, 0.82)';
-  ctx.strokeStyle = 'rgba(52, 211, 153, 0.75)';
+  ctx.fillStyle = 'rgba(9, 11, 14, 0.86)';
+  ctx.strokeStyle = 'rgba(52, 211, 153, 0.8)';
   ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(projCx - (atw + 24) / 2, projCy - 18, atw + 24, 34, 17);
+  drawRoundedRectPath(ctx, projCx - (atw + 24) / 2, projCy - 18, atw + 24, 34, 17);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#F4F7F6';
@@ -613,8 +651,7 @@ export async function renderCroppedPlotImage(
     ctx.fillStyle = 'rgba(9, 11, 14, 0.92)';
     ctx.strokeStyle = idx === 0 ? 'rgba(250, 204, 21, 0.85)' : 'rgba(110, 231, 183, 0.65)';
     ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.roundRect(vx, vy, tw + 12, 24, 6);
+    drawRoundedRectPath(ctx, vx, vy, tw + 12, 24, 6);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = idx === 0 ? '#FDE047' : '#F4F7F6';
@@ -630,7 +667,7 @@ export async function renderCroppedPlotImage(
   const compR = 38;
   ctx.save();
   ctx.translate(compX, compY);
-  ctx.fillStyle = 'rgba(9, 11, 14, 0.88)';
+  ctx.fillStyle = 'rgba(9, 11, 14, 0.90)';
   ctx.strokeStyle = 'rgba(110, 231, 183, 0.55)';
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -681,7 +718,7 @@ export async function renderCroppedPlotImage(
   ctx.restore();
 
   // Top header bar
-  ctx.fillStyle = 'rgba(9, 11, 14, 0.90)';
+  ctx.fillStyle = 'rgba(9, 11, 14, 0.92)';
   ctx.fillRect(0, 0, width, 68);
   ctx.fillStyle = 'rgba(52, 211, 153, 0.35)';
   ctx.fillRect(0, 67, width, 1);
@@ -693,7 +730,15 @@ export async function renderCroppedPlotImage(
   ctx.fillStyle = '#A3B0AA';
   ctx.font = '500 17px "IBM Plex Mono", monospace';
   ctx.textAlign = 'right';
-  ctx.fillText(provider === 'esri' ? 'Esri Satellite' : 'OpenStreetMap', width - 34, 34);
+  ctx.fillText(
+    loadedTileCount > 0
+      ? provider === 'esri'
+        ? 'Esri Satellite'
+        : 'OpenStreetMap'
+      : 'Peta Bidang Luring',
+    width - 34,
+    34
+  );
 
   // Right-edge subtle vertical watermark
   ctx.save();
@@ -743,8 +788,7 @@ export async function renderCroppedPlotImage(
     ctx.fillStyle = '#090B0E';
     ctx.strokeStyle = st.accent ? 'rgba(52, 211, 153, 0.55)' : 'rgba(255, 255, 255, 0.1)';
     ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(bx, cardTop, boxW, 88, 12);
+    drawRoundedRectPath(ctx, bx, cardTop, boxW, 88, 12);
     ctx.fill();
     ctx.stroke();
 
@@ -763,8 +807,7 @@ export async function renderCroppedPlotImage(
   ctx.fillStyle = '#090B0E';
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
   ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.roundRect(36, listTop, width - 72, coordSectionH - 12, 12);
+  drawRoundedRectPath(ctx, 36, listTop, width - 72, coordSectionH - 12, 12);
   ctx.fill();
   ctx.stroke();
 
@@ -807,14 +850,44 @@ export async function renderCroppedPlotImage(
   ctx.textAlign = 'right';
   ctx.fillText('Iman (mpap) V.1.0 – Sumedang 2026', width - 36, creditY);
 
-  const dataUrl = canvas.toDataURL('image/png');
+  // Guard against CORS-tainted canvas in strict mobile WebViews
+  let dataUrl: string;
+  try {
+    dataUrl = canvas.toDataURL('image/png');
+  } catch {
+    if (includeTiles) {
+      return renderCroppedPlotImage(plot, provider, false);
+    }
+    throw new Error('Browser membatasi pembuatan gambar PNG di perangkat ini.');
+  }
+
   const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (b) => (b ? resolve(b) : reject(new Error('Gagal membuat file gambar bidang ukur.'))),
-      'image/png'
-    );
+    try {
+      canvas.toBlob(
+        (b) => {
+          if (b) resolve(b);
+          else {
+            // Fallback convert dataURL to Blob
+            const parts = dataUrl.split(',');
+            const bin = atob(parts[1] || '');
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            resolve(new Blob([bytes], { type: 'image/png' }));
+          }
+        },
+        'image/png'
+      );
+    } catch {
+      reject(new Error('Gagal membuat file gambar PNG bidang ukur.'));
+    }
   });
 
   const safeName = plot.name.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40) || 'Bidang';
-  return { blob, dataUrl, fileName: `MpapCam_Bidang_${safeName}.png` };
+  return {
+    blob,
+    dataUrl,
+    fileName: `MpapCam_Bidang_${safeName}.png`,
+    width,
+    height,
+  };
 }

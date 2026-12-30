@@ -197,16 +197,30 @@ export function useGps() {
     };
   }, [startWatch]);
 
-  // Device compass listener (Android / supported browsers)
+  // Device compass listener (throttled to avoid 60Hz re-render lag over camera feed)
   useEffect(() => {
+    let lastUpdate = 0;
+    let lastHeading: number | null = null;
     const onOrientation = (ev: DeviceOrientationEvent) => {
+      const now = performance.now();
+      if (now - lastUpdate < 350) return;
+
       const webkitHeading = (ev as unknown as { webkitCompassHeading?: number })
         .webkitCompassHeading;
+      let nextHeading: number | null = null;
       if (typeof webkitHeading === 'number' && Number.isFinite(webkitHeading)) {
-        setCompassDeg(webkitHeading);
+        nextHeading = webkitHeading;
       } else if (ev.alpha !== null && Number.isFinite(ev.alpha)) {
-        setCompassDeg((360 - ev.alpha) % 360);
+        nextHeading = (360 - ev.alpha) % 360;
       }
+      if (nextHeading === null) return;
+      if (lastHeading !== null) {
+        const diff = Math.abs(((nextHeading - lastHeading + 540) % 360) - 180);
+        if (diff < 2) return;
+      }
+      lastUpdate = now;
+      lastHeading = nextHeading;
+      setCompassDeg(nextHeading);
     };
     window.addEventListener('deviceorientationabsolute', onOrientation as EventListener, true);
     window.addEventListener('deviceorientation', onOrientation, true);

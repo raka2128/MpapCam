@@ -25,7 +25,11 @@ import type {
   TextSizePreset,
   TimezoneCode,
 } from '../types';
-import { isFileSystemAccessSupported } from '../utils/fileSave';
+import {
+  isFileSystemAccessSupported,
+  isNativeCapacitorPlatform,
+  isRunningInCrossOriginIframe,
+} from '../utils/fileSave';
 
 interface SettingsSheetProps {
   open: boolean;
@@ -104,6 +108,8 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   };
 
   const fsSupported = isFileSystemAccessSupported();
+  const inIframe = isRunningInCrossOriginIframe();
+  const isNative = isNativeCapacitorPlatform();
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 backdrop-blur-sm md:items-center md:p-4">
@@ -667,9 +673,13 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 <p className="text-[11px] text-zinc-400 leading-snug">
                   {fsSupported
                     ? folderName
-                      ? `Folder aktif: ${folderName}`
-                      : 'Pilih folder tujuan penyimpanan otomatis melalui File System Access API.'
-                    : 'Browser ini belum mendukung pemilihan folder langsung. Foto akan disimpan lewat unduhan standar.'}
+                      ? `Folder aktif: ${folderName} (tersimpan otomatis di browser ini)`
+                      : 'Pilih folder tujuan penyimpanan otomatis (didukung di Chrome/Edge desktop).'
+                    : isNative
+                    ? 'Mode aplikasi Android aktif: foto otomatis disimpan ke DCIM/MpapCam atau folder Download HP.'
+                    : inIframe
+                    ? 'Pemilih folder tidak tersedia di dalam pratinjau/iframe. Buka di browser langsung atau gunakan mode Simpan Otomatis.'
+                    : 'Browser HP ini membatasi pilih folder langsung. Aktifkan mode Simpan Otomatis agar foto langsung masuk ke folder Download HP.'}
                 </p>
                 {fsSupported && (
                   <div className="flex gap-2">
@@ -782,8 +792,8 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 </div>
                 <p className="mt-3 text-xs text-zinc-300 leading-relaxed">
                   Aplikasi kamera GPS lapangan mobile dengan verifikasi EXIF GPS WGS-84 asli,
-                  dukungan lensa wide 0,5×, mini-map anti-CORS, serta pengukuran bidang luas lahan
-                  poligon dalam satuan meter persegi (m²), Hektar (ha), dan Bata/Tumbak (14 m²).
+                  mini-map anti-CORS, serta pengukuran bidang luas lahan poligon dalam satuan meter
+                  persegi (m²), Hektar (ha), dan Bata/Tumbak (14 m²).
                 </p>
               </div>
 

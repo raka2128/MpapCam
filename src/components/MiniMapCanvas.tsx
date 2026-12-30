@@ -13,17 +13,21 @@ interface MiniMapCanvasProps {
   className?: string;
 }
 
-export const MiniMapCanvas: React.FC<MiniMapCanvasProps> = ({
+const MiniMapCanvasInner: React.FC<MiniMapCanvasProps> = ({
   lat,
   lng,
   provider,
   zoom,
-  heading,
   polygon,
   sizePx = 78,
   className = '',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Round to ~1.1m grid so tiny GPS jitter doesn't trigger expensive canvas redraws
+  const roundedLat = lat !== null ? Math.round(lat * 100000) / 100000 : null;
+  const roundedLng = lng !== null ? Math.round(lng * 100000) / 100000 : null;
+  const polygonId = polygon?.id ?? null;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -34,11 +38,10 @@ export const MiniMapCanvas: React.FC<MiniMapCanvasProps> = ({
     canvas.height = Math.round(sizePx * dpr);
 
     renderMiniMapCanvas(canvas, {
-      lat,
-      lng,
+      lat: roundedLat,
+      lng: roundedLng,
       provider,
       zoom,
-      heading,
       polygon,
     }).catch(() => {
       if (!active) return;
@@ -47,7 +50,8 @@ export const MiniMapCanvas: React.FC<MiniMapCanvasProps> = ({
     return () => {
       active = false;
     };
-  }, [lat, lng, provider, zoom, heading, polygon, sizePx]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roundedLat, roundedLng, provider, zoom, polygonId, sizePx]);
 
   return (
     <canvas
@@ -57,3 +61,5 @@ export const MiniMapCanvas: React.FC<MiniMapCanvasProps> = ({
     />
   );
 };
+
+export const MiniMapCanvas = React.memo(MiniMapCanvasInner);
