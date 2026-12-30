@@ -1,5 +1,6 @@
 import type { LandPoint, MapProvider, SavedLandPlot } from '../types';
-import { formatAreaBata, formatAreaHa, formatAreaM2 } from './polygon';
+import { haversineDistanceM } from './geo';
+import { formatAreaBata, formatAreaHa, formatAreaM2, formatPerimeter } from './polygon';
 
 const TILE_SIZE = 256;
 const loadedImageCache = new Map<string, Promise<HTMLImageElement | null>>();
@@ -382,11 +383,24 @@ export async function renderCroppedPlotImage(
   plot: SavedLandPlot,
   provider: MapProvider
 ): Promise<{ blob: Blob; dataUrl: string; fileName: string }> {
+  const bounds = plot.metrics.bounds;
+  const centroid = plot.metrics.centroid;
+  if (!bounds || !centroid || plot.points.length < 3) {
+    throw new Error('Minimal 3 titik koordinat diperlukan untuk memotong bidang ukur.');
+  }
+
   const width = 1080;
-  const height = 1080;
-  const pad = 110;
-  const footerH = 210;
-  const mapH = height - footerH;
+  const mapH = 820;
+  const pad = 130;
+
+  // Dynamic footer height so full list of corner coordinates never clips
+  const coordRows = Math.ceil(plot.points.length / 2);
+  const coordLineH = 28;
+  const coordSectionH = Math.max(88, 42 + coordRows * coordLineH + 16);
+  const statsSectionH = 196;
+  const creditBarH = 54;
+  const footerH = statsSectionH + coordSectionH + creditBarH;
+  const height = mapH + footerH;
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -394,22 +408,16 @@ export async function renderCroppedPlotImage(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Kanvas tidak tersedia.');
 
-  // Dark premium base
+  // Dark obsidian background
   ctx.fillStyle = '#090B0E';
   ctx.fillRect(0, 0, width, height);
 
-  const bounds = plot.metrics.bounds;
-  const centroid = plot.metrics.centroid;
-  if (!bounds || !centroid || plot.points.length < 3) {
-    throw new Error('Minimal 3 titik koordinat diperlukan untuk memotong bidang ukur.');
-  }
-
-  const zoom = computeBestFitZoom(bounds, width - pad * 2, mapH - pad * 2, 12, 19);
+  const zoom = computeBestFitZoom(bounds, width - pad * 2, mapH - pad * 2 - 40, 12, 19);
   const centerWorld = latLngToWorldPixel(centroid.lat, centroid.lng, zoom);
   const topLeftX = centerWorld.x - width / 2;
-  const topLeftY = centerWorld.y - mapH / 2;
+  const topLeftY = centerWorld.y - (mapH / 2 + 12);
 
-  // Draw subtle dimmed full map in background first
+  // Render bright source map tiles to offscreen buffer
   const mapBuffer = document.createElement('canvas');
   mapBuffer.width = width;
   mapBuffer.height = mapH;
@@ -426,7 +434,13 @@ export async function renderCroppedPlotImage(
         jobs.push(
           fetchTileImage(provider, zoom, tx, ty).then((img) => {
             if (img) {
-              mctx.drawImage(img, tx * TILE_SIZE - topLeftX, ty * TILE_SIZE - topLeftY, TILE_SIZE, TILE_SIZE);
+              mctx.drawImage(
+                img,
+                tx * TILE_SIZE - topLeftX,
+                ty * TILE_SIZE - topLeftY,
+                TILE_SIZE,
+                TILE_SIZE
+              );
             }
           })
         );
@@ -435,7 +449,7 @@ export async function renderCroppedPlotImage(
     await Promise.all(jobs);
   }
 
-  // Subtle grid background behind clipped polygon
+  // Subtle architectural grid on dark outer background
   ctx.strokeStyle = 'rgba(52, 211, 153, 0.08)';
   ctx.lineWidth = 1;
   for (let gx = 40; gx < width; gx += 40) {
@@ -455,11 +469,29 @@ export async function renderCroppedPlotImage(
     const wp = latLngToWorldPixel(p.lat, p.lng, zoom);
     return {
       x: width / 2 + (wp.x - centerWorld.x),
-      y: mapH / 2 + (wp.y - centerWorld.y),
+      y: mapH / 2 + 12 + (wp.y - centerWorld.y),
     };
   });
 
-  // Clip strictly to the measured polygon!
+  // Compute projected centroid for outward edge label offsets
+  const projCx = projected.reduce((acc, pt) => acc + pt.x, 0) / projected.length;
+  const projCy = projected.reduce((acc, pt) => acc + pt.y, 0) / projected.length;
+
+  // Soft outer emerald glow around polygon
+  ctx.save();
+  ctx.beginPath();
+  projected.forEach((pt, idx) => {
+    if (idx === 0) ctx.moveTo(pt.x, pt.y);
+    else ctx.lineTo(pt.x, pt.y);
+  });
+  ctx.closePath();
+  ctx.shadowColor = 'rgba(52, 211, 153, 0.45)';
+  ctx.shadowBlur = 24;
+  ctx.fillStyle = '#0B1412';
+  ctx.fill();
+  ctx.restore();
+
+  // Clip strictly to measured polygon and render bright satellite/OSM map inside
   ctx.save();
   ctx.beginPath();
   projected.forEach((pt, idx) => {
@@ -469,11 +501,11 @@ export async function renderCroppedPlotImage(
   ctx.closePath();
   ctx.clip();
   ctx.drawImage(mapBuffer, 0, 0);
-  ctx.fillStyle = 'rgba(52, 211, 153, 0.14)';
+  ctx.fillStyle = 'rgba(52, 211, 153, 0.08)';
   ctx.fillRect(0, 0, width, mapH);
   ctx.restore();
 
-  // Polygon stroke & vertices
+  // Crisp polygon outline
   ctx.save();
   ctx.beginPath();
   projected.forEach((pt, idx) => {
@@ -482,13 +514,91 @@ export async function renderCroppedPlotImage(
   });
   ctx.closePath();
   ctx.strokeStyle = '#6EE7B7';
-  ctx.lineWidth = 5;
+  ctx.lineWidth = 4.5;
   ctx.lineJoin = 'round';
   ctx.stroke();
 
+  // Edge length dimension labels for every segment (P1-P2, ..., Pn-P1)
+  for (let i = 0; i < projected.length; i++) {
+    const j = (i + 1) % projected.length;
+    const a = projected[i];
+    const b = projected[j];
+    const pA = plot.points[i];
+    const pB = plot.points[j];
+    const distM = haversineDistanceM(pA.lat, pA.lng, pB.lat, pB.lng);
+    const label = `${distM.toLocaleString('id-ID', {
+      minimumFractionDigits: distM < 100 ? 1 : 0,
+      maximumFractionDigits: distM < 100 ? 1 : 0,
+    })} m`;
+
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const segLen = Math.hypot(dx, dy);
+    if (segLen < 28) continue;
+
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+
+    // Perpendicular unit vector pointing outward from polygon centroid
+    let nx = -dy / segLen;
+    let ny = dx / segLen;
+    const toCenterDot = (projCx - midX) * nx + (projCy - midY) * ny;
+    if (toCenterDot > 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+
+    const offset = 22;
+    const lx = midX + nx * offset;
+    const ly = midY + ny * offset;
+
+    let angle = Math.atan2(dy, dx);
+    if (angle > Math.PI / 2) angle -= Math.PI;
+    if (angle < -Math.PI / 2) angle += Math.PI;
+
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(angle);
+    ctx.font = '700 15px "IBM Plex Mono", monospace';
+    const tw = ctx.measureText(label).width;
+    const pw = tw + 14;
+    const ph = 24;
+    ctx.fillStyle = 'rgba(9, 11, 14, 0.90)';
+    ctx.strokeStyle = 'rgba(110, 231, 183, 0.65)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(-pw / 2, -ph / 2, pw, ph, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#6EE7B7';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 0, 0.5);
+    ctx.restore();
+  }
+
+  // Area & center marker label inside centroid
+  ctx.save();
+  ctx.font = '700 18px "Plus Jakarta Sans", sans-serif';
+  const areaPill = `${formatAreaM2(plot.metrics.areaM2)} · ${formatAreaBata(plot.metrics.areaBata)}`;
+  const atw = ctx.measureText(areaPill).width;
+  ctx.fillStyle = 'rgba(9, 11, 14, 0.82)';
+  ctx.strokeStyle = 'rgba(52, 211, 153, 0.75)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(projCx - (atw + 24) / 2, projCy - 18, atw + 24, 34, 17);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#F4F7F6';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(areaPill, projCx, projCy - 0.5);
+  ctx.restore();
+
+  // Vertices (P1, P2, ...)
   projected.forEach((pt, idx) => {
     ctx.beginPath();
-    ctx.arc(pt.x, pt.y, 11, 0, Math.PI * 2);
+    ctx.arc(pt.x, pt.y, 10, 0, Math.PI * 2);
     ctx.fillStyle = idx === 0 ? '#FACC15' : '#34D399';
     ctx.fill();
     ctx.lineWidth = 3;
@@ -496,65 +606,206 @@ export async function renderCroppedPlotImage(
     ctx.stroke();
 
     const lbl = `P${idx + 1}`;
-    ctx.font = '700 18px "IBM Plex Mono", monospace';
+    ctx.font = '700 16px "IBM Plex Mono", monospace';
     const tw = ctx.measureText(lbl).width;
-    ctx.fillStyle = 'rgba(9,11,14,0.88)';
-    ctx.fillRect(pt.x + 12, pt.y - 24, tw + 12, 26);
-    ctx.fillStyle = '#F4F7F6';
+    const vx = pt.x > projCx ? pt.x + 12 : pt.x - tw - 22;
+    const vy = pt.y > projCy ? pt.y + 8 : pt.y - 30;
+    ctx.fillStyle = 'rgba(9, 11, 14, 0.92)';
+    ctx.strokeStyle = idx === 0 ? 'rgba(250, 204, 21, 0.85)' : 'rgba(110, 231, 183, 0.65)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(vx, vy, tw + 12, 24, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = idx === 0 ? '#FDE047' : '#F4F7F6';
     ctx.textAlign = 'left';
-    ctx.fillText(lbl, pt.x + 18, pt.y - 5);
+    ctx.textBaseline = 'middle';
+    ctx.fillText(lbl, vx + 6, vy + 12.5);
   });
   ctx.restore();
 
-  // Top header text
-  ctx.fillStyle = 'rgba(9,11,14,0.82)';
+  // Compass Rose (U / T / S / B) in top-right of map area
+  const compX = width - 78;
+  const compY = 140;
+  const compR = 38;
+  ctx.save();
+  ctx.translate(compX, compY);
+  ctx.fillStyle = 'rgba(9, 11, 14, 0.88)';
+  ctx.strokeStyle = 'rgba(110, 231, 183, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, compR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Crosshair ticks
+  ctx.strokeStyle = 'rgba(244, 247, 246, 0.25)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, -compR + 12);
+  ctx.lineTo(0, compR - 12);
+  ctx.moveTo(-compR + 12, 0);
+  ctx.lineTo(compR - 12, 0);
+  ctx.stroke();
+
+  // North arrow (bright mint)
+  ctx.fillStyle = '#34D399';
+  ctx.beginPath();
+  ctx.moveTo(0, -24);
+  ctx.lineTo(-7, 2);
+  ctx.lineTo(0, -3);
+  ctx.lineTo(7, 2);
+  ctx.closePath();
+  ctx.fill();
+
+  // South arrow (muted)
+  ctx.fillStyle = '#64748B';
+  ctx.beginPath();
+  ctx.moveTo(0, 24);
+  ctx.lineTo(-7, -2);
+  ctx.lineTo(0, 3);
+  ctx.lineTo(7, -2);
+  ctx.closePath();
+  ctx.fill();
+
+  // Cardinal labels (Indonesian: U, T, S, B)
+  ctx.font = '700 13px "IBM Plex Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#6EE7B7';
+  ctx.fillText('U', 0, -compR - 12);
+  ctx.fillStyle = '#A3B0AA';
+  ctx.fillText('S', 0, compR + 13);
+  ctx.fillText('T', compR + 13, 0);
+  ctx.fillText('B', -compR - 13, 0);
+  ctx.restore();
+
+  // Top header bar
+  ctx.fillStyle = 'rgba(9, 11, 14, 0.90)';
   ctx.fillRect(0, 0, width, 68);
+  ctx.fillStyle = 'rgba(52, 211, 153, 0.35)';
+  ctx.fillRect(0, 67, width, 1);
   ctx.fillStyle = '#34D399';
   ctx.font = '700 24px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText('MpapCam · Potongan Bidang Ukur', 32, 42);
+  ctx.textBaseline = 'middle';
+  ctx.fillText('MpapCam · Potongan Bidang Ukur', 34, 34);
   ctx.fillStyle = '#A3B0AA';
-  ctx.font = '500 18px "IBM Plex Mono", monospace';
+  ctx.font = '500 17px "IBM Plex Mono", monospace';
   ctx.textAlign = 'right';
-  ctx.fillText(provider === 'esri' ? 'Esri Satellite' : 'OpenStreetMap', width - 32, 42);
+  ctx.fillText(provider === 'esri' ? 'Esri Satellite' : 'OpenStreetMap', width - 34, 34);
 
-  // Footer details panel
+  // Right-edge subtle vertical watermark
+  ctx.save();
+  ctx.translate(width - 18, mapH / 2 + 12);
+  ctx.rotate(-Math.PI / 2);
+  ctx.font = '700 13px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(244, 247, 246, 0.5)';
+  ctx.fillText('MpapCam'.split('').join('\u200A'), 0, 0);
+  ctx.restore();
+
+  // Footer panel
   ctx.fillStyle = '#11151B';
   ctx.fillRect(0, mapH, width, footerH);
   ctx.fillStyle = '#34D399';
   ctx.fillRect(0, mapH, width, 3);
 
+  // Title & subtitle
   ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = '#F4F7F6';
   ctx.font = '700 30px "Plus Jakarta Sans", sans-serif';
   ctx.fillText(plot.name, 36, mapH + 48);
 
-  // Area stats row
-  const colY = mapH + 104;
-  ctx.font = '500 16px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'right';
   ctx.fillStyle = '#A3B0AA';
-  ctx.fillText('Luas (m²)', 36, colY);
-  ctx.fillText('Luas (Hektar)', 320, colY);
-  ctx.fillText('Bata / Tumbak (14 m²)', 600, colY);
-  ctx.fillText('Keliling', 880, colY);
-
-  ctx.font = '700 26px "IBM Plex Mono", monospace';
-  ctx.fillStyle = '#6EE7B7';
-  ctx.fillText(formatAreaM2(plot.metrics.areaM2), 36, colY + 34);
-  ctx.fillStyle = '#F4F7F6';
-  ctx.fillText(formatAreaHa(plot.metrics.areaHectares), 320, colY + 34);
-  ctx.fillText(formatAreaBata(plot.metrics.areaBata), 600, colY + 34);
-  ctx.fillText(`${Math.round(plot.metrics.perimeterM)} m`, 880, colY + 34);
-
-  ctx.fillStyle = '#A3B0AA';
-  ctx.font = '400 15px "IBM Plex Mono", monospace';
+  ctx.font = '500 16px "IBM Plex Mono", monospace';
   ctx.fillText(
-    `${plot.points.length} titik koordinat · Pusat ${centroid.lat.toFixed(6)}, ${centroid.lng.toFixed(6)}`,
+    `Pusat: ${centroid.lat.toFixed(6)}, ${centroid.lng.toFixed(6)}`,
+    width - 36,
+    mapH + 46
+  );
+
+  // Stats grid cards
+  const cardTop = mapH + 74;
+  const stats = [
+    { label: 'Luas (m²)', value: formatAreaM2(plot.metrics.areaM2), accent: true },
+    { label: 'Luas (Hektar)', value: formatAreaHa(plot.metrics.areaHectares), accent: false },
+    { label: 'Bata / Tumbak (14 m²)', value: formatAreaBata(plot.metrics.areaBata), accent: false },
+    { label: 'Keliling Bidang', value: formatPerimeter(plot.metrics.perimeterM), accent: false },
+  ];
+  const gap = 14;
+  const boxW = (width - 72 - gap * 3) / 4;
+  stats.forEach((st, idx) => {
+    const bx = 36 + idx * (boxW + gap);
+    ctx.fillStyle = '#090B0E';
+    ctx.strokeStyle = st.accent ? 'rgba(52, 211, 153, 0.55)' : 'rgba(255, 255, 255, 0.1)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(bx, cardTop, boxW, 88, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#A3B0AA';
+    ctx.font = '500 14px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(st.label, bx + 14, cardTop + 30);
+
+    ctx.fillStyle = st.accent ? '#6EE7B7' : '#F4F7F6';
+    ctx.font = '700 22px "IBM Plex Mono", monospace';
+    ctx.fillText(st.value, bx + 14, cardTop + 66);
+  });
+
+  // Full corner coordinate list (2 columns)
+  const listTop = mapH + statsSectionH;
+  ctx.fillStyle = '#090B0E';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.roundRect(36, listTop, width - 72, coordSectionH - 12, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#34D399';
+  ctx.font = '700 14px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(`DAFTAR TITIK KOORDINAT (${plot.points.length} TITIK · WGS-84)`, 54, listTop + 26);
+
+  const halfColW = (width - 108) / 2;
+  ctx.font = '500 15px "IBM Plex Mono", monospace';
+  plot.points.forEach((p, idx) => {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const tx = 54 + col * halfColW;
+    const ty = listTop + 54 + row * coordLineH;
+    const nextPt = plot.points[(idx + 1) % plot.points.length];
+    const segM = haversineDistanceM(p.lat, p.lng, nextPt.lat, nextPt.lng);
+    const segStr = `${segM.toLocaleString('id-ID', {
+      maximumFractionDigits: segM < 100 ? 1 : 0,
+    })} m`;
+
+    ctx.fillStyle = idx === 0 ? '#FDE047' : '#6EE7B7';
+    ctx.fillText(`P${idx + 1}`, tx, ty);
+    ctx.fillStyle = '#E5EBE9';
+    ctx.fillText(`${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`, tx + 38, ty);
+    ctx.fillStyle = '#94A3B8';
+    ctx.fillText(`→ P${((idx + 1) % plot.points.length) + 1}: ${segStr}`, tx + 278, ty);
+  });
+
+  // Bottom credit bar
+  const creditY = height - 22;
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '500 14px "IBM Plex Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(
+    `${plot.closed ? 'Poligon Tertutup' : 'Draft Terbuka'} · ${new Date(plot.createdAt).toLocaleString('id-ID')}`,
     36,
-    mapH + 182
+    creditY
   );
   ctx.textAlign = 'right';
-  ctx.fillText('Iman (mpap) V.1.0 – Sumedang 2026', width - 36, mapH + 182);
+  ctx.fillText('Iman (mpap) V.1.0 – Sumedang 2026', width - 36, creditY);
 
   const dataUrl = canvas.toDataURL('image/png');
   const blob = await new Promise<Blob>((resolve, reject) => {

@@ -387,14 +387,31 @@ export const LandMeasureModal: React.FC<LandMeasureModalProps> = ({
   const handleExportCroppedImage = async (plotOverride?: SavedLandPlot) => {
     const plot = plotOverride || buildCurrentPlotObject();
     if (!plot || plot.points.length < 3) {
-      onToast('warning', 'Minimal 3 titik diperlukan', 'Tutup bidang ukur terlebih dahulu untuk memotong peta.');
+      onToast(
+        'warning',
+        'Minimal 3 titik diperlukan',
+        'Tutup bidang ukur terlebih dahulu untuk memotong peta.'
+      );
       return;
     }
+
+    const shouldAutoSave = !plotOverride && !viewingPlot;
     setIsExportingCrop(true);
     try {
+      if (shouldAutoSave) {
+        onSavePlot(plot);
+        onSelectActivePlot(plot.id);
+        setViewingPlotId(plot.id);
+        setDraftClosed(true);
+        setCropPreviewMode(true);
+      }
       const result = await renderCroppedPlotImage(plot, mapProvider);
       triggerBrowserDownload(result.blob, result.fileName);
-      onToast('success', 'Peta berhasil dipotong', result.fileName);
+      onToast(
+        'success',
+        shouldAutoSave ? 'Poligon tersimpan & PNG diunduh' : 'Peta poligon berhasil dipotong',
+        result.fileName
+      );
     } catch (err) {
       onToast('error', 'Gagal memotong bidang', err instanceof Error ? err.message : undefined);
     } finally {

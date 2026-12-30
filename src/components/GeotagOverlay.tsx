@@ -68,7 +68,7 @@ export const GeotagOverlay: React.FC<GeotagOverlayProps> = ({
   return (
     <div
       className={`pointer-events-none absolute z-10 ${posClass} ${
-        isLandscape ? 'left-7 right-3 max-w-[78%]' : 'inset-x-6'
+        isLandscape ? 'left-3 right-7 max-w-[78%]' : 'left-3 right-6'
       }`}
     >
       {/* Logo di sudut berlawanan bila diunggah */}

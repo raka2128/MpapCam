@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AppOrientation,
   AppSettings,
   AspectRatioMode,
   CoordFormat,
@@ -42,6 +43,7 @@ interface SettingsSheetProps {
   onInstallPWA: () => void;
   onShowIOSGuide: () => void;
   onToast: (type: 'info' | 'success' | 'warning' | 'error', title: string, message?: string) => void;
+  orientation?: AppOrientation;
 }
 
 const TEXT_COLORS = ['#F4F7F6', '#6EE7B7', '#FDE047', '#BAE6FD', '#FDBA74'];
@@ -62,7 +64,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   onInstallPWA,
   onShowIOSGuide,
   onToast,
+  orientation = 'portrait',
 }) => {
+  const isLandscape = orientation === 'landscape';
   const [tab, setTab] = useState<'overlay' | 'kamera' | 'simpan' | 'tentang'>('overlay');
   const [confirmReset, setConfirmReset] = useState(false);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
@@ -493,12 +497,14 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           {tab === 'kamera' && (
             <>
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-300">Rasio Foto</label>
+                <label className="text-xs font-semibold text-zinc-300">
+                  Rasio Foto ({isLandscape ? 'Landscape' : 'Portrait'})
+                </label>
                 <div className="grid grid-cols-4 gap-2">
                   {(
                     [
-                      ['4:3', '4:3'],
-                      ['16:9', '16:9'],
+                      ['4:3', isLandscape ? '4:3' : '3:4'],
+                      ['16:9', isLandscape ? '16:9' : '9:16'],
                       ['1:1', '1:1'],
                       ['full', 'Full'],
                     ] as [AspectRatioMode, string][]

@@ -1,4 +1,5 @@
 import type {
+  AppOrientation,
   AppSettings,
   AspectRatioMode,
   GalleryPhoto,
@@ -92,13 +93,15 @@ function computeCropRect(
   srcH: number,
   aspectRatio: AspectRatioMode,
   digitalZoom: number,
-  viewportRatio: number
+  viewportRatio: number,
+  orientation: AppOrientation
 ): { sx: number; sy: number; sw: number; sh: number; outW: number; outH: number } {
+  const isLandscape = orientation === 'landscape';
   let targetRatio = srcW / srcH;
   if (aspectRatio === '4:3') {
-    targetRatio = srcW >= srcH ? 4 / 3 : 3 / 4;
+    targetRatio = isLandscape ? 4 / 3 : 3 / 4;
   } else if (aspectRatio === '16:9') {
-    targetRatio = srcW >= srcH ? 16 / 9 : 9 / 16;
+    targetRatio = isLandscape ? 16 / 9 : 9 / 16;
   } else if (aspectRatio === '1:1') {
     targetRatio = 1;
   } else {
@@ -137,6 +140,7 @@ export interface CapturePhotoInput {
   compassDeg: number | null;
   digitalZoom: number;
   viewportRatio: number;
+  orientation: AppOrientation;
   activePlot: SavedLandPlot | null;
   capturedAt?: Date;
 }
@@ -152,6 +156,7 @@ export async function captureAndCompositePhoto(
     compassDeg,
     digitalZoom,
     viewportRatio,
+    orientation,
     activePlot,
   } = input;
   const now = input.capturedAt ?? new Date();
@@ -162,7 +167,14 @@ export async function captureAndCompositePhoto(
     throw new Error('Kamera belum siap. Tunggu beberapa saat lalu coba lagi.');
   }
 
-  const crop = computeCropRect(srcW, srcH, settings.aspectRatio, digitalZoom, viewportRatio);
+  const crop = computeCropRect(
+    srcW,
+    srcH,
+    settings.aspectRatio,
+    digitalZoom,
+    viewportRatio,
+    orientation
+  );
 
   // Respect user resolution cap while preserving native detail on 'max'
   let scaleCap = 1;
@@ -234,19 +246,19 @@ export async function captureAndCompositePhoto(
   const fontScale =
     settings.textSize === 'kecil' ? 0.88 : settings.textSize === 'besar' ? 1.15 : 1.0;
 
-  const isLandscapeOut = outW > outH;
+  const isLandscapeOut = orientation === 'landscape';
   const cardMargin = Math.round((isLandscapeOut ? 22 : 18) * unit);
-  const leftMargin = Math.round((isLandscapeOut ? 34 : 30) * unit);
-  const cardWidth = outW - leftMargin - cardMargin;
+  const rightMargin = Math.round((isLandscapeOut ? 34 : 30) * unit);
+  const cardWidth = outW - cardMargin - rightMargin;
   const textCol = settings.textColor || '#F4F7F6';
   const mutedCol = 'rgba(226, 232, 230, 0.78)';
   const mintAccent = '#34D399';
   const cardBg = hexToRgba('#090B0E', Math.max(0.25, Math.min(0.95, settings.cardOpacity)));
 
   const drawVerticalEdgeWatermark = () => {
-    const wmSize = Math.max(12, Math.round(14 * unit));
+    const wmSize = Math.max(11, Math.round(13 * unit));
     ctx.save();
-    const wx = Math.max(14, Math.round(16 * unit));
+    const wx = outW - Math.max(14, Math.round(16 * unit));
     const wy = Math.round(outH * 0.5);
     ctx.translate(wx, wy);
     ctx.rotate(-Math.PI / 2);
@@ -255,7 +267,7 @@ export async function captureAndCompositePhoto(
     ctx.textBaseline = 'middle';
     ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
     ctx.shadowBlur = Math.max(3, 5 * unit);
-    ctx.fillStyle = 'rgba(244, 247, 246, 0.42)';
+    ctx.fillStyle = 'rgba(244, 247, 246, 0.5)';
     const spaced = 'MpapCam'.split('').join('\u200A');
     ctx.fillText(spaced, 0, 0);
     ctx.restore();
@@ -269,7 +281,7 @@ export async function captureAndCompositePhoto(
     let lh = maxLogo;
     if (ratio > 1) lh = maxLogo / ratio;
     else lw = maxLogo * ratio;
-    const lx = outW - cardMargin - lw;
+    const lx = outW - rightMargin - lw;
     const ly = settings.position === 'top' ? outH - cardMargin - lh : cardMargin;
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.55)';
@@ -319,7 +331,7 @@ export async function captureAndCompositePhoto(
 
     // Subtle linear scrim
     ctx.save();
-    drawRoundedRect(ctx, leftMargin, cardY, cardWidth, totalH, Math.round(14 * unit));
+    drawRoundedRect(ctx, cardMargin, cardY, cardWidth, totalH, Math.round(14 * unit));
     ctx.fillStyle = cardBg;
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.12)';
@@ -330,7 +342,7 @@ export async function captureAndCompositePhoto(
     ctx.fillStyle = mintAccent;
     drawRoundedRect(
       ctx,
-      leftMargin + pad * 0.65,
+      cardMargin + pad * 0.65,
       cardY + pad * 0.65,
       Math.max(3, Math.round(3.5 * unit)),
       totalH - pad * 1.3,
@@ -339,7 +351,7 @@ export async function captureAndCompositePhoto(
     ctx.fill();
 
     let cy = cardY + pad * 0.65;
-    const textX = leftMargin + pad * 1.25;
+    const textX = cardMargin + pad * 1.25;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
 
@@ -369,7 +381,7 @@ export async function captureAndCompositePhoto(
       : 0;
     const innerGap = Math.round((isCompact ? 12 : 16) * unit);
     const innerPad = Math.round((isCompact ? 12 : 16) * unit);
-    const textX = leftMargin + innerPad + (mapSize ? mapSize + innerGap : 0);
+    const textX = cardMargin + innerPad + (mapSize ? mapSize + innerGap : 0);
     const availW = cardWidth - innerPad * 2 - (mapSize ? mapSize + innerGap : 0);
 
     const headSize = Math.round((isCompact ? 13 : 16) * unit * fontScale);
@@ -423,7 +435,7 @@ export async function captureAndCompositePhoto(
       settings.position === 'top' ? cardMargin : outH - cardMargin - cardH;
 
     ctx.save();
-    drawRoundedRect(ctx, leftMargin, cardY, cardWidth, cardH, Math.round(16 * unit));
+    drawRoundedRect(ctx, cardMargin, cardY, cardWidth, cardH, Math.round(16 * unit));
     ctx.fillStyle = cardBg;
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.14)';
@@ -433,10 +445,10 @@ export async function captureAndCompositePhoto(
     // Top mint stripe for Pro
     if (!isCompact) {
       ctx.save();
-      drawRoundedRect(ctx, leftMargin, cardY, cardWidth, cardH, Math.round(16 * unit));
+      drawRoundedRect(ctx, cardMargin, cardY, cardWidth, cardH, Math.round(16 * unit));
       ctx.clip();
       ctx.fillStyle = mintAccent;
-      ctx.fillRect(leftMargin, cardY, cardWidth, Math.max(3, Math.round(3.5 * unit)));
+      ctx.fillRect(cardMargin, cardY, cardWidth, Math.max(3, Math.round(3.5 * unit)));
       ctx.restore();
     }
 
@@ -444,11 +456,11 @@ export async function captureAndCompositePhoto(
     if (miniMapCanvas && mapSize > 0) {
       const mapY = cardY + (cardH - mapSize) / 2;
       ctx.save();
-      drawRoundedRect(ctx, leftMargin + innerPad, mapY, mapSize, mapSize, Math.round(10 * unit));
+      drawRoundedRect(ctx, cardMargin + innerPad, mapY, mapSize, mapSize, Math.round(10 * unit));
       ctx.clip();
-      ctx.drawImage(miniMapCanvas, leftMargin + innerPad, mapY, mapSize, mapSize);
+      ctx.drawImage(miniMapCanvas, cardMargin + innerPad, mapY, mapSize, mapSize);
       ctx.restore();
-      drawRoundedRect(ctx, leftMargin + innerPad, mapY, mapSize, mapSize, Math.round(10 * unit));
+      drawRoundedRect(ctx, cardMargin + innerPad, mapY, mapSize, mapSize, Math.round(10 * unit));
       ctx.strokeStyle = 'rgba(110,231,183,0.45)';
       ctx.lineWidth = Math.max(1, 1.4 * unit);
       ctx.stroke();
@@ -495,7 +507,7 @@ export async function captureAndCompositePhoto(
     drawLogoCorner();
   }
 
-  // Draw vertical bold transparent 'MpapCam' watermark along the left edge
+  // Draw vertical bold 50% transparent 'MpapCam' watermark along the right edge
   drawVerticalEdgeWatermark();
 
   // Export JPEG with chosen quality

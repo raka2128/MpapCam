@@ -309,6 +309,7 @@ export default function App() {
         compassDeg,
         digitalZoom: camera.digitalZoomFactor,
         viewportRatio,
+        orientation,
         activePlot,
       });
 
@@ -527,13 +528,13 @@ export default function App() {
               </div>
             )}
 
-            {/* Vertical Left-Edge Watermark 'MpapCam' (small, bold, transparent) */}
+            {/* Vertical Right-Edge Watermark 'MpapCam' (small, bold, 50% transparent) */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute left-1.5 top-1/2 z-[12] -translate-y-1/2 flex items-center justify-center select-none"
+              className="pointer-events-none absolute right-1.5 top-1/2 z-[12] -translate-y-1/2 flex items-center justify-center select-none"
             >
               <span
-                className={`block origin-center -rotate-90 whitespace-nowrap font-bold tracking-[0.2em] text-[#F4F7F6]/45 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] ${
+                className={`block origin-center -rotate-90 whitespace-nowrap font-bold tracking-[0.2em] text-[#F4F7F6]/50 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] ${
                   isLandscape ? 'text-[10px]' : 'text-[10.5px]'
                 }`}
               >
@@ -624,7 +625,7 @@ export default function App() {
             : 'pb-safe flex flex-col gap-2 border-t px-3 pt-2'
         }`}
       >
-        {/* Lens Selector (0,5x Wide / 1x / 2x) + Zoom Slider */}
+        {/* Zoom Selector (Normal 1× / 2×) + Zoom Slider */}
         <div
           className={`flex items-center gap-1.5 ${
             isLandscape ? 'flex-col' : 'justify-center'
@@ -637,37 +638,19 @@ export default function App() {
           >
             <button
               type="button"
-              onClick={() => camera.selectLens('wide')}
+              onClick={() => camera.applyZoom(1)}
               className={`min-h-[34px] min-w-[44px] rounded-xl px-2 text-[11px] font-mono-tabular font-bold transition ${
-                camera.lensMode === 'wide' && camera.facingMode === 'environment'
+                camera.zoom <= 1.25
                   ? 'bg-emerald-400 text-[#052E1E]'
                   : 'text-zinc-200 hover:bg-white/5'
               }`}
-              title="Lensa Ultra-Wide 0,5×"
-            >
-              0,5×
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                camera.selectLens('normal');
-                camera.applyZoom(1);
-              }}
-              className={`min-h-[34px] min-w-[44px] rounded-xl px-2 text-[11px] font-mono-tabular font-bold transition ${
-                camera.lensMode === 'normal' && camera.zoom <= 1.25
-                  ? 'bg-emerald-400 text-[#052E1E]'
-                  : 'text-zinc-200 hover:bg-white/5'
-              }`}
-              title="Lensa Utama 1×"
+              title="Mode Normal 1×"
             >
               1×
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (camera.lensMode === 'wide') camera.selectLens('normal');
-                camera.applyZoom(2);
-              }}
+              onClick={() => camera.applyZoom(2)}
               className={`min-h-[34px] min-w-[44px] rounded-xl px-2 text-[11px] font-mono-tabular font-bold transition ${
                 camera.zoom >= 1.8
                   ? 'bg-emerald-400 text-[#052E1E]'
@@ -707,10 +690,10 @@ export default function App() {
             <Zap className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
             <input
               type="range"
-              min={camera.caps.zoomSupported ? camera.caps.minZoom : 1}
+              min={1}
               max={camera.caps.zoomSupported ? Math.min(camera.caps.maxZoom, 8) : 4}
               step={camera.caps.stepZoom || 0.1}
-              value={camera.zoom}
+              value={Math.max(1, camera.zoom)}
               onChange={(e) => camera.applyZoom(Number(e.target.value))}
               className="mint-slider flex-1"
             />
@@ -817,6 +800,7 @@ export default function App() {
         onInstallPWA={handleInstallClick}
         onShowIOSGuide={() => setInfoModal({ open: true, mode: 'ios' })}
         onToast={pushToast}
+        orientation={orientation}
       />
 
       <LandMeasureModal
