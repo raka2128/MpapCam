@@ -35,6 +35,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   resolution: 'max',
   jpgQuality: 0.95,
   saveMode: 'auto',
+  saveFolderName: 'MpapCam',
   showGrid: true,
   shutterSound: true,
   screenFlash: true,

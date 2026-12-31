@@ -228,7 +228,12 @@ export default function App() {
 
   const handleDownloadPhoto = useCallback(
     async (photo: GalleryPhoto) => {
-      const result = await saveBlobSmart(photo.blob, photo.fileName, dirHandle);
+      const result = await saveBlobSmart(
+        photo.blob,
+        photo.fileName,
+        dirHandle,
+        settings.saveFolderName
+      );
       if (result.method === 'native' || result.method === 'folder') {
         setGallery((prev) =>
           prev.map((p) =>
@@ -239,7 +244,7 @@ export default function App() {
         );
         pushToast(
           'success',
-          'Foto tersimpan ke memori HP',
+          result.method === 'native' ? 'Tersimpan ke Galeri HP' : 'Foto tersimpan ke folder',
           `${result.locationLabel}/${photo.fileName}`
         );
         return;
@@ -261,11 +266,11 @@ export default function App() {
       }
       pushToast(
         'warning',
-        'Simpan otomatis dibatasi browser',
-        'Buka pratinjau lalu tekan Bagikan atau tekan & tahan gambar untuk menyimpan.'
+        'Gagal menyimpan ke memori HP',
+        result.error || 'Buka pratinjau lalu tekan Bagikan atau tekan & tahan gambar untuk menyimpan.'
       );
     },
-    [dirHandle, pushToast]
+    [dirHandle, pushToast, settings.saveFolderName]
   );
 
   const handleSharePhoto = useCallback(
@@ -838,6 +843,7 @@ export default function App() {
         onSelectActivePlot={(id) => updateSettings({ activePlotId: id })}
         onRefreshGps={refreshLocation}
         onToast={pushToast}
+        saveFolderName={settings.saveFolderName}
       />
 
       <GalleryModal

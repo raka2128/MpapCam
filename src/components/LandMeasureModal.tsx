@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { GpsReading, LandPoint, MapProvider, SavedLandPlot } from '../types';
-import { shareBlobFile, triggerBrowserDownload } from '../utils/fileSave';
+import { saveBlobSmart, shareBlobFile, triggerBrowserDownload } from '../utils/fileSave';
 import { formatFileSize, getGpsQualityMeta } from '../utils/geo';
 import {
   computeBestFitZoom,
@@ -50,6 +50,7 @@ interface LandMeasureModalProps {
   onSelectActivePlot: (id: string | null) => void;
   onRefreshGps: () => void;
   onToast: (type: 'info' | 'success' | 'warning' | 'error', title: string, message?: string) => void;
+  saveFolderName?: string;
 }
 
 export const LandMeasureModal: React.FC<LandMeasureModalProps> = ({
@@ -65,6 +66,7 @@ export const LandMeasureModal: React.FC<LandMeasureModalProps> = ({
   onSelectActivePlot,
   onRefreshGps,
   onToast,
+  saveFolderName = 'MpapCam',
 }) => {
   const [tab, setTab] = useState<'ukur' | 'tersimpan'>('ukur');
   const [draftPoints, setDraftPoints] = useState<LandPoint[]>([]);
@@ -941,15 +943,26 @@ export const LandMeasureModal: React.FC<LandMeasureModalProps> = ({
           <div className="pb-safe border-t border-white/10 bg-[#11151B] px-3 pt-2.5 grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => {
-                const ok = triggerBrowserDownload(croppedPreview.blob, croppedPreview.fileName);
-                if (ok) {
+              onClick={async () => {
+                const res = await saveBlobSmart(
+                  croppedPreview.blob,
+                  croppedPreview.fileName,
+                  null,
+                  saveFolderName
+                );
+                if (res.method === 'native') {
+                  onToast(
+                    'success',
+                    'PNG tersimpan ke Galeri HP',
+                    `${res.locationLabel}/${croppedPreview.fileName}`
+                  );
+                } else if (res.method === 'download') {
                   onToast('success', 'PNG diunduh ke HP', croppedPreview.fileName);
                 } else {
                   onToast(
                     'warning',
-                    'Unduhan dibatasi browser',
-                    'Tekan tombol Bagikan atau tekan & tahan gambar untuk menyimpan.'
+                    'Simpan otomatis dibatasi',
+                    res.error || 'Tekan tombol Bagikan atau tekan & tahan gambar untuk menyimpan.'
                   );
                 }
               }}

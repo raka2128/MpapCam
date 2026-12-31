@@ -1,3 +1,5 @@
+import { registerPlugin } from '@capacitor/core';
+
 export interface DirectoryHandleLike {
   name: string;
   getFileHandle: (
@@ -13,9 +15,31 @@ export interface DirectoryHandleLike {
   requestPermission?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<string>;
 }
 
+interface MediaGalleryPlugin {
+  saveToGallery(options: {
+    fileName: string;
+    data: string;
+    mimeType: string;
+    folder: string;
+  }): Promise<{ saved: boolean; uri?: string; folder?: string; path?: string }>;
+}
+
+const MediaGallery = registerPlugin<MediaGalleryPlugin>('MediaGallery');
+
 const DB_NAME = 'mpapcam_fs_db';
 const STORE_NAME = 'handles';
 const DIR_KEY = 'save_dir_handle';
+
+export function sanitizeAlbumFolder(input?: string): string {
+  const cleaned = (input || 'MpapCam')
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((seg) => seg.trim().replace(/[^a-zA-Z0-9 _-]+/g, '').trim())
+    .filter((seg) => seg && seg !== '.' && seg !== '..')
+    .slice(0, 3)
+    .join('/');
+  return cleaned || 'MpapCam';
+}
 
 function openHandleDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -94,12 +118,12 @@ export function isFileSystemAccessSupported(): boolean {
 export async function pickSaveDirectory(): Promise<DirectoryHandleLike | null> {
   if (isRunningInCrossOriginIframe()) {
     throw new Error(
-      'Pemilih folder diblokir di dalam pratinjau/iframe. Buka aplikasi langsung di browser atau gunakan mode Unduh Otomatis.'
+      'Pemilih folder diblokir di dalam pratinjau/iframe. Buka aplikasi langsung di browser atau gunakan mode Auto-Download.'
     );
   }
   if (!('showDirectoryPicker' in window)) {
     throw new Error(
-      'Browser HP ini belum mendukung pilih folder langsung. Gunakan mode Simpan Otomatis (folder Download HP).'
+      'Browser HP ini belum mendukung pilih folder langsung. Gunakan mode Auto-Download / Galeri HP.'
     );
   }
   const picker = (
@@ -114,7 +138,7 @@ export async function pickSaveDirectory(): Promise<DirectoryHandleLike | null> {
   } catch (err) {
     if ((err as DOMException)?.name === 'AbortError') return null;
     throw new Error(
-      'Tidak dapat mengakses folder ini di perangkat Anda. Gunakan folder Download atau mode Simpan Otomatis.'
+      'Tidak dapat mengakses folder ini di perangkat Anda. Gunakan folder Download atau mode Auto-Download.'
     );
   }
 }
@@ -156,55 +180,41 @@ function blobToBase64(blob: Blob): Promise<string> {
 }
 
 /**
- * Mencoba menyimpan file langsung ke penyimpanan HP bila plugin Capacitor Filesystem tersedia.
+ * Menyimpan byte asli JPG/PNG langsung ke DCIM/<folder> & Galeri HP via plugin native MediaGalleryPlugin.
  */
-async function tryNativeCapacitorSave(
+async function tryNativeGallerySave(
   blob: Blob,
-  fileName: string
-): Promise<{ saved: boolean; locationLabel?: string }> {
+  fileName: string,
+  folderName: string
+): Promise<{ saved: boolean; locationLabel?: string; error?: string }> {
   if (!isNativeCapacitorPlatform()) return { saved: false };
-  try {
-    const cap = (
-      window as unknown as {
-        Capacitor?: {
-          Plugins?: {
-            Filesystem?: {
-              writeFile: (opts: {
-                path: string;
-                data: string;
-                directory: string;
-                recursive?: boolean;
-              }) => Promise<{ uri?: string }>;
-            };
-          };
-        };
-      }
-    ).Capacitor;
-    const fs = cap?.Plugins?.Filesystem;
-    if (!fs || typeof fs.writeFile !== 'function') return { saved: false };
 
+  const cleanFolder = sanitizeAlbumFolder(folderName);
+  const mimeType =
+    blob.type || (fileName.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
+
+  try {
     const base64 = await blobToBase64(blob);
-    const targets = [
-      { dir: 'EXTERNAL_STORAGE', path: `DCIM/MpapCam/${fileName}`, label: 'DCIM/MpapCam' },
-      { dir: 'DOCUMENTS', path: `MpapCam/${fileName}`, label: 'Documents/MpapCam' },
-    ];
-    for (const t of targets) {
-      try {
-        await fs.writeFile({
-          path: t.path,
-          data: base64,
-          directory: t.dir,
-          recursive: true,
-        });
-        return { saved: true, locationLabel: t.label };
-      } catch {
-        // try next directory
-      }
+    const res = await MediaGallery.saveToGallery({
+      fileName,
+      data: base64,
+      mimeType,
+      folder: cleanFolder,
+    });
+    if (res?.saved) {
+      return {
+        saved: true,
+        locationLabel: res.folder || `DCIM/${cleanFolder}`,
+      };
     }
-    return { saved: false };
-  } catch {
-    return { saved: false };
+  } catch (err) {
+    return {
+      saved: false,
+      error: err instanceof Error ? err.message : 'Gagal menyimpan ke Galeri Android.',
+    };
   }
+
+  return { saved: false };
 }
 
 export function triggerBrowserDownload(blob: Blob, fileName: string): boolean {
@@ -230,17 +240,29 @@ export function triggerBrowserDownload(blob: Blob, fileName: string): boolean {
 export interface SmartSaveResult {
   method: 'native' | 'folder' | 'download' | 'failed';
   locationLabel: string;
+  error?: string;
 }
 
 export async function saveBlobSmart(
   blob: Blob,
   fileName: string,
-  dirHandle: DirectoryHandleLike | null
+  dirHandle: DirectoryHandleLike | null,
+  folderName = 'MpapCam'
 ): Promise<SmartSaveResult> {
-  // 1. Native Android/iOS Capacitor Filesystem (if plugin exists)
-  const nativeRes = await tryNativeCapacitorSave(blob, fileName);
-  if (nativeRes.saved) {
-    return { method: 'native', locationLabel: nativeRes.locationLabel || 'Memori HP' };
+  // 1. Native Android Capacitor MediaStore plugin (writes directly to DCIM/<folder> & Galeri HP)
+  if (isNativeCapacitorPlatform()) {
+    const nativeRes = await tryNativeGallerySave(blob, fileName, folderName);
+    if (nativeRes.saved) {
+      return {
+        method: 'native',
+        locationLabel: nativeRes.locationLabel || `DCIM/${sanitizeAlbumFolder(folderName)}`,
+      };
+    }
+    return {
+      method: 'failed',
+      locationLabel: '',
+      error: nativeRes.error || 'Gagal menulis gambar ke Galeri HP. Pastikan APK terbaru sudah terpasang.',
+    };
   }
 
   // 2. Selected File System Access folder (desktop Chrome/Edge)
@@ -251,7 +273,7 @@ export async function saveBlobSmart(
     }
   }
 
-  // 3. Standard browser download to phone Downloads folder
+  // 3. Standard browser download to phone/PC Downloads folder
   const downloaded = triggerBrowserDownload(blob, fileName);
   if (downloaded) {
     return { method: 'download', locationLabel: 'Folder Download' };

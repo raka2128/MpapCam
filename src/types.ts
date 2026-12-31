@@ -81,6 +81,7 @@ export interface AppSettings {
   resolution: ResolutionPreset;
   jpgQuality: JpgQuality;
   saveMode: SaveMode;
+  saveFolderName: string;
   showGrid: boolean;
   shutterSound: boolean;
   screenFlash: boolean;

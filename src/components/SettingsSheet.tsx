@@ -617,16 +617,16 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 {(
                   [
                     {
-                      id: 'preview' as SaveMode,
-                      title: 'Pratinjau Sebelum Simpan',
-                      desc: 'Tinjau hasil foto dan verifikasi EXIF GPS sebelum mengunduh.',
-                      icon: Layers,
+                      id: 'auto' as SaveMode,
+                      title: 'Auto-Download / Galeri HP (DCIM)',
+                      desc: 'Langsung simpan otomatis ke DCIM/' + (settings.saveFolderName || 'MpapCam') + ' & Galeri HP (atau Download di browser).',
+                      icon: Download,
                     },
                     {
-                      id: 'auto' as SaveMode,
-                      title: 'Auto-Download / Folder Langsung',
-                      desc: 'Langsung simpan ke folder pilihan atau unduh otomatis ke HP.',
-                      icon: Download,
+                      id: 'preview' as SaveMode,
+                      title: 'Pratinjau Sebelum Simpan',
+                      desc: 'Tinjau hasil foto dan verifikasi EXIF GPS sebelum menyimpan ke Galeri HP.',
+                      icon: Layers,
                     },
                     {
                       id: 'share' as SaveMode,
@@ -667,42 +667,83 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 })}
               </div>
 
-              {/* File System Access API Folder Picker */}
-              <div className="space-y-2 rounded-2xl border border-white/10 bg-[#090B0E]/80 p-3">
-                <p className="text-xs font-semibold text-white">Folder Penyimpanan Langsung</p>
-                <p className="text-[11px] text-zinc-400 leading-snug">
-                  {fsSupported
-                    ? folderName
-                      ? `Folder aktif: ${folderName} (tersimpan otomatis di browser ini)`
-                      : 'Pilih folder tujuan penyimpanan otomatis (didukung di Chrome/Edge desktop).'
-                    : isNative
-                    ? 'Mode aplikasi Android aktif: foto otomatis disimpan ke DCIM/MpapCam atau folder Download HP.'
-                    : inIframe
-                    ? 'Pemilih folder tidak tersedia di dalam pratinjau/iframe. Buka di browser langsung atau gunakan mode Simpan Otomatis.'
-                    : 'Browser HP ini membatasi pilih folder langsung. Aktifkan mode Simpan Otomatis agar foto langsung masuk ke folder Download HP.'}
+              {/* Android DCIM Album / Folder Name Selector */}
+              <div className="space-y-2 rounded-2xl border border-emerald-400/30 bg-[#090B0E]/85 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-white">Folder / Album Galeri HP</p>
+                  <span className="font-mono-tabular text-[10.5px] text-emerald-300">
+                    DCIM/{settings.saveFolderName || 'MpapCam'}
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={settings.saveFolderName}
+                  onChange={(e) => onUpdate({ saveFolderName: e.target.value })}
+                  placeholder="MpapCam"
+                  className="w-full rounded-xl border border-white/10 bg-[#11151B] px-3 py-2 text-xs font-mono-tabular text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {['MpapCam', 'MpapCam/Proyek', 'MpapCam/Survei'].map((preset) => {
+                    const active = (settings.saveFolderName || 'MpapCam') === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => onUpdate({ saveFolderName: preset })}
+                        className={`rounded-lg px-2.5 py-1 text-[10.5px] font-mono-tabular font-semibold transition ${
+                          active
+                            ? 'bg-emerald-400 text-[#052E1E]'
+                            : 'border border-white/10 bg-white/5 text-zinc-300'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[10.5px] text-zinc-400 leading-snug">
+                  {isNative
+                    ? 'Foto JPG (ber-EXIF GPS) & hasil Potong PNG langsung tersimpan ke folder DCIM di atas dan muncul otomatis di Galeri HP.'
+                    : 'Pada APK Android, foto dan PNG langsung disimpan ke folder DCIM di atas dan tampil di Galeri HP.'}
                 </p>
-                {fsSupported && (
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={onPickFolder}
-                      className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-400 px-3 text-xs font-bold text-[#052E1E]"
-                    >
-                      <FolderOpen className="h-4 w-4" />
-                      {folderName ? 'Ganti Folder' : 'Pilih Folder'}
-                    </button>
-                    {folderName && (
+              </div>
+
+              {/* Desktop File System Access API Folder Picker */}
+              {!isNative && (
+                <div className="space-y-2 rounded-2xl border border-white/10 bg-[#090B0E]/80 p-3">
+                  <p className="text-xs font-semibold text-white">Folder Browser Desktop</p>
+                  <p className="text-[11px] text-zinc-400 leading-snug">
+                    {fsSupported
+                      ? folderName
+                        ? `Folder aktif: ${folderName} (tersimpan otomatis di browser ini)`
+                        : 'Pilih folder tujuan penyimpanan otomatis (didukung di Chrome/Edge desktop).'
+                      : inIframe
+                      ? 'Pemilih folder desktop tidak tersedia di pratinjau/iframe. Gunakan mode Auto-Download.'
+                      : 'Browser HP ini memakai mode Auto-Download (folder Download) atau APK Android untuk simpan langsung ke DCIM.'}
+                  </p>
+                  {fsSupported && (
+                    <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={onClearFolder}
-                        className="min-h-[40px] rounded-xl border border-white/15 bg-white/5 px-3 text-xs font-semibold text-zinc-200"
+                        onClick={onPickFolder}
+                        className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-400 px-3 text-xs font-bold text-[#052E1E]"
                       >
-                        Lepas
+                        <FolderOpen className="h-4 w-4" />
+                        {folderName ? 'Ganti Folder' : 'Pilih Folder'}
                       </button>
-                    )}
-                  </div>
-                )}
-              </div>
+                      {folderName && (
+                        <button
+                          type="button"
+                          onClick={onClearFolder}
+                          className="min-h-[40px] rounded-xl border border-white/15 bg-white/5 px-3 text-xs font-semibold text-zinc-200"
+                        >
+                          Lepas
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* PWA Install */}
               {!isInstalled && (

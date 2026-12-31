@@ -63,7 +63,7 @@ jobs:
             npx cap add android
           fi
 
-      - name: Inject Camera & GPS permissions into AndroidManifest.xml
+      - name: Inject Camera, GPS & Storage permissions into AndroidManifest.xml
         run: |
           python3 - <<'EOF'
           import pathlib
@@ -75,6 +75,8 @@ jobs:
               '<uses-permission android:name="android.permission.CAMERA" />',
               '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
               '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
+              '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
+              '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
               '<uses-feature android:name="android.hardware.camera" android:required="false" />',
               '<uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />',
               '<uses-feature android:name="android.hardware.location.gps" android:required="false" />',
@@ -85,6 +87,227 @@ jobs:
               xml = xml.replace("</manifest>", f"    {block}</manifest>")
               p.write_text(xml, encoding="utf-8")
           print("Permissions injected:", len(missing))
+          EOF
+
+      - name: Inject native MediaGalleryPlugin (DCIM/MpapCam & Galeri HP)
+        run: |
+          python3 - <<'EOF'
+          import pathlib
+
+          pkg_dir = pathlib.Path("android/app/src/main/java/id/sumedang/mpapcam")
+          pkg_dir.mkdir(parents=True, exist_ok=True)
+
+          plugin_code = """package id.sumedang.mpapcam;
+
+          import android.Manifest;
+          import android.content.ContentResolver;
+          import android.content.ContentValues;
+          import android.media.MediaScannerConnection;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.PermissionState;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import com.getcapacitor.annotation.Permission;
+          import com.getcapacitor.annotation.PermissionCallback;
+
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
+
+          @CapacitorPlugin(
+              name = "MediaGallery",
+              permissions = {
+                  @Permission(
+                      alias = "storage",
+                      strings = { Manifest.permission.WRITE_EXTERNAL_STORAGE }
+                  )
+              }
+          )
+          public class MediaGalleryPlugin extends Plugin {
+
+              private String sanitizeFolder(String raw) {
+                  if (raw == null) return "MpapCam";
+                  String[] parts = raw.replace("\\\\", "/").split("/");
+                  StringBuilder out = new StringBuilder();
+                  int count = 0;
+                  for (String part : parts) {
+                      String clean = part.trim().replaceAll("[^a-zA-Z0-9 _-]+", "").trim();
+                      if (clean.isEmpty() || clean.equals(".") || clean.equals("..")) continue;
+                      if (out.length() > 0) out.append("/");
+                      out.append(clean);
+                      count++;
+                      if (count >= 3) break;
+                  }
+                  return out.length() > 0 ? out.toString() : "MpapCam";
+              }
+
+              private String sanitizeFileName(String raw, String mimeType) {
+                  String ext = "image/png".equals(mimeType) ? ".png" : ".jpg";
+                  if (raw == null || raw.trim().isEmpty()) {
+                      return "GeoCam_" + System.currentTimeMillis() + ext;
+                  }
+                  String clean = new File(raw).getName().replaceAll("[^a-zA-Z0-9._-]+", "_");
+                  if (clean.isEmpty()) return "GeoCam_" + System.currentTimeMillis() + ext;
+                  return clean;
+              }
+
+              @PluginMethod
+              public void saveToGallery(PluginCall call) {
+                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                      if (getPermissionState("storage") != PermissionState.GRANTED) {
+                          requestPermissionForAlias("storage", call, "storagePermsCallback");
+                          return;
+                      }
+                  }
+                  saveImageInternal(call);
+              }
+
+              @PermissionCallback
+              private void storagePermsCallback(PluginCall call) {
+                  if (getPermissionState("storage") == PermissionState.GRANTED) {
+                      saveImageInternal(call);
+                  } else {
+                      call.reject("Izin penyimpanan ditolak oleh perangkat.");
+                  }
+              }
+
+              private void saveImageInternal(PluginCall call) {
+                  String base64Data = call.getString("data");
+                  if (base64Data == null || base64Data.isEmpty()) {
+                      call.reject("Data gambar kosong.");
+                      return;
+                  }
+
+                  String mimeType = call.getString("mimeType", "image/jpeg");
+                  if (mimeType == null || mimeType.isEmpty()) mimeType = "image/jpeg";
+                  String folder = sanitizeFolder(call.getString("folder", "MpapCam"));
+                  String fileName = sanitizeFileName(call.getString("fileName"), mimeType);
+                  String relativeFolder = Environment.DIRECTORY_DCIM + "/" + folder;
+
+                  byte[] bytes;
+                  try {
+                      bytes = Base64.decode(base64Data, Base64.DEFAULT);
+                  } catch (Exception e) {
+                      call.reject("Format base64 gambar tidak valid: " + e.getMessage(), e);
+                      return;
+                  }
+
+                  try {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                          ContentResolver resolver = getContext().getContentResolver();
+                          ContentValues values = new ContentValues();
+                          values.put(MediaStore.Images.Media.DISPLAY_NAME, fileName);
+                          values.put(MediaStore.Images.Media.MIME_TYPE, mimeType);
+                          values.put(MediaStore.Images.Media.RELATIVE_PATH, relativeFolder);
+                          values.put(MediaStore.Images.Media.IS_PENDING, 1);
+
+                          Uri imageUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                          if (imageUri == null) {
+                              call.reject("Gagal membuat entri MediaStore di Galeri.");
+                              return;
+                          }
+
+                          try (OutputStream out = resolver.openOutputStream(imageUri)) {
+                              if (out == null) {
+                                  resolver.delete(imageUri, null, null);
+                                  call.reject("Tidak dapat membuka aliran output file Galeri.");
+                                  return;
+                              }
+                              out.write(bytes);
+                              out.flush();
+                          }
+
+                          values.clear();
+                          values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                          resolver.update(imageUri, values, null, null);
+
+                          JSObject ret = new JSObject();
+                          ret.put("saved", true);
+                          ret.put("uri", imageUri.toString());
+                          ret.put("folder", "DCIM/" + folder);
+                          ret.put("path", "DCIM/" + folder + "/" + fileName);
+                          call.resolve(ret);
+                      } else {
+                          File dcimDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM);
+                          File targetDir = new File(dcimDir, folder);
+                          if (!targetDir.exists() && !targetDir.mkdirs()) {
+                              call.reject("Gagal membuat folder DCIM/" + folder);
+                              return;
+                          }
+                          File outFile = new File(targetDir, fileName);
+                          try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                              fos.write(bytes);
+                              fos.flush();
+                          }
+                          MediaScannerConnection.scanFile(
+                              getContext(),
+                              new String[]{ outFile.getAbsolutePath() },
+                              new String[]{ mimeType },
+                              null
+                          );
+
+                          JSObject ret = new JSObject();
+                          ret.put("saved", true);
+                          ret.put("uri", Uri.fromFile(outFile).toString());
+                          ret.put("folder", "DCIM/" + folder);
+                          ret.put("path", "DCIM/" + folder + "/" + fileName);
+                          call.resolve(ret);
+                      }
+                  } catch (Exception e) {
+                      call.reject("Gagal menyimpan gambar ke DCIM/" + folder + ": " + e.getMessage(), e);
+                  }
+              }
+          }
+          """
+
+          # Dedent 10 leading spaces safely
+          lines = [line[10:] if line.startswith(" " * 10) else line for line in plugin_code.splitlines()]
+          (pkg_dir / "MediaGalleryPlugin.java").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+          main_activity = pkg_dir / "MainActivity.java"
+          if main_activity.exists():
+              src = main_activity.read_text(encoding="utf-8")
+              if "registerPlugin(MediaGalleryPlugin.class);" not in src:
+                  if "import android.os.Bundle;" not in src:
+                      src = src.replace(
+                          "import com.getcapacitor.BridgeActivity;",
+                          "import android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;",
+                      )
+                  new_method = """    @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(MediaGalleryPlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          """
+                  dedented = "\n".join(
+                      line[10:] if line.startswith(" " * 10) else line for line in new_method.splitlines()
+                  )
+                  src = src.replace(
+                      "public class MainActivity extends BridgeActivity {}",
+                      "public class MainActivity extends BridgeActivity {\n" + dedented + "\n}",
+                  )
+                  if "registerPlugin(MediaGalleryPlugin.class);" not in src:
+                      src = src.replace(
+                          "super.onCreate(savedInstanceState);",
+                          "registerPlugin(MediaGalleryPlugin.class);\n        super.onCreate(savedInstanceState);",
+                      )
+                  if "registerPlugin(MediaGalleryPlugin.class);" not in src:
+                      src = src.replace(
+                          "extends BridgeActivity {",
+                          "extends BridgeActivity {\n" + dedented + "\n",
+                      )
+                  main_activity.write_text(src, encoding="utf-8")
+              print("MainActivity updated with MediaGalleryPlugin")
+          else:
+              print("Warning: MainActivity.java not found at", main_activity)
           EOF
 
       - name: Copy MpapCam launcher icons
